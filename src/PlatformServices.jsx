@@ -42,6 +42,7 @@ export default function PlatformServices({ session, notify, profile }) {
     can(profile, "READ_REPORT") && ["extracts", "Extracts & metrics"],
     ["assistants", "Assistants"],
     ["scope", "Scope & AI coverage"],
+    can(profile, "READ_REPORT") && ["versioned", "Versioned data"],
   ].filter(Boolean);
   const [tab, setTab] = useState(tabs[0][0]);
   return (
@@ -57,6 +58,7 @@ export default function PlatformServices({ session, notify, profile }) {
       {tab === "extracts" && <Extracts session={session} notify={notify} profile={profile} />}
       {tab === "assistants" && <Assistants session={session} notify={notify} profile={profile} />}
       {tab === "scope" && <ScopeCoverage session={session} notify={notify} profile={profile} />}
+      {tab === "versioned" && <VersionedData session={session} />}
     </>
   );
 }
@@ -309,11 +311,20 @@ function Extracts({ session, notify, profile }) {
     );
     if (done) metrics.reload();
   };
-  const run = async (extractType) => {
-    const done = await action.run(() => request(session, "/platform/extracts", { method: "POST", body: { extractType } }));
+  // NS-SH13-006 / EXT-ACT: a run names an approved template (valuation or regulatory) and an as-of date.
+  const templates = useResource(session, "/platform/extract-templates", []);
+  const [runForm, setRunForm] = useState(null);
+  const approvedTemplates = (templates.data || []).filter((t) => t.status === "APPROVED");
+  const run = async (form) => {
+    const body = { template: form.template };
+    if (form.asOf) body.asOf = form.asOf;
+    if (form.periodFrom) body.periodFrom = form.periodFrom;
+    if (form.periodTo) body.periodTo = form.periodTo;
+    const done = await action.run(() => request(session, "/platform/extracts", { method: "POST", body }));
     if (done) {
-      downloadCsv(done.data.ref + "-" + extractType.toLowerCase() + ".csv", done.data.rows);
-      notify(done.data.ref + ": " + done.data.recordCount + " records, control total " + pula(done.data.controlTotal) + (done.data.masked ? " (customer references masked)" : ""), "success");
+      downloadCsv(done.data.ref + "-" + form.template.toLowerCase() + ".csv", done.data.rows);
+      notify(done.data.ref + ": " + done.data.recordCount + " records as of " + done.data.asOf + ", control total " + pula(done.data.controlTotal) + (done.data.masked ? " (customer references masked)" : ""), "success");
+      setRunForm(null);
       runs.reload();
     }
   };
@@ -323,13 +334,9 @@ function Extracts({ session, notify, profile }) {
         title="Actuarial and regulatory extracts"
         subtitle="Each run is recorded with its record count, control total and checksum, so the file received can be reconciled to the run."
         action={
-          <div className="ws-row-actions">
-            {["POLICIES", "PREMIUMS", "CLAIMS", "COMMISSIONS", "REINSURANCE"].map((t) => (
-              <Button key={t} variant="secondary" icon={Download} busy={action.busy} onClick={() => run(t)}>
-                {t.charAt(0) + t.slice(1).toLowerCase()}
-              </Button>
-            ))}
-          </div>
+          <Button variant="secondary" icon={Download} busy={action.busy} onClick={() => setRunForm({ template: "POLICIES", asOf: "", periodFrom: "", periodTo: "" })}>
+            Run an extract
+          </Button>
         }
       >
         <ErrorNote error={runs.error || action.error} />
@@ -341,6 +348,7 @@ function Extracts({ session, notify, profile }) {
           columns={[
             { key: "ref", label: "Run" },
             { key: "extractType", label: "Extract", render: (r) => r.extractType.charAt(0) + r.extractType.slice(1).toLowerCase() },
+            { key: "template", label: "Template", render: (r) => (r.template ? r.template + " v" + (r.templateVersion || 1) : "—") + (r.scheduleId ? " · schedule " + r.scheduleId : "") },
             { key: "schemaVersion", label: "Schema", render: (r) => r.schemaVersion || "—" },
             { key: "asOf", label: "As of" },
             { key: "recordCount", label: "Records", align: "right" },
@@ -351,6 +359,8 @@ function Extracts({ session, notify, profile }) {
           ]}
         />
       </Panel>
+      <ExtractTemplates session={session} notify={notify} profile={profile} templates={templates} />
+      <ExtractSchedules session={session} notify={notify} profile={profile} templates={approvedTemplates} />
       <ActuarialResults session={session} notify={notify} profile={profile} />
       <Panel
         title="Metric dictionary"
@@ -406,6 +416,30 @@ function Extracts({ session, notify, profile }) {
           ]}
         />
       </Panel>
+      {runForm && (
+        <Drawer title="Run an extract" description="The data as it stood on the as-of date: records dated later are left out and a policy shows the status it had then." onClose={() => setRunForm(null)}>
+          <FormGrid submitLabel="Run and download" busy={action.busy} error={action.error} onSubmit={() => run(runForm)}>
+            <Field label="Template" full>
+              <select value={runForm.template} onChange={(e) => setRunForm({ ...runForm, template: e.target.value })}>
+                {approvedTemplates.map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.name} ({t.kind === "REGULATORY" ? "regulatory" : "valuation"}, {t.schemaVersion})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="As of" hint="Empty: today">
+              <input type="date" value={runForm.asOf} onChange={(e) => setRunForm({ ...runForm, asOf: e.target.value })} />
+            </Field>
+            <Field label="Period from">
+              <input type="date" value={runForm.periodFrom} onChange={(e) => setRunForm({ ...runForm, periodFrom: e.target.value })} />
+            </Field>
+            <Field label="Period to">
+              <input type="date" value={runForm.periodTo} onChange={(e) => setRunForm({ ...runForm, periodTo: e.target.value })} />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
       {proposal && (
         <Drawer title={"New version of " + proposal.name} description="It applies to the dashboards once someone else approves it." onClose={() => setProposal(null)}>
           <FormGrid submitLabel="Propose" busy={action.busy} error={action.error} onSubmit={propose}>
@@ -886,6 +920,207 @@ function ScopeCoverage({ session, notify, profile }) {
 }
 
 // NS-SH08-007: approved actuarial and valuation results come back through a controlled, second-person import.
+/**
+ * NS-SH13-006: extract templates and their schemas are versioned data. A new version (columns, filter, aggregation) is
+ * proposed by one person and approved by another; regulatory templates here are demo layouts, not a regulator's form.
+ */
+function ExtractTemplates({ session, notify, profile, templates }) {
+  const action = useAction(notify);
+  const [draft, setDraft] = useState(null);
+  const me = session?.username;
+  const propose = async () => {
+    let definition;
+    try {
+      definition = JSON.parse(draft.definition || "{}");
+    } catch {
+      notify("The definition is not valid JSON.", "error");
+      return;
+    }
+    const body = { name: draft.name, kind: draft.kind, baseType: draft.baseType, regulator: draft.regulator, note: draft.note, definition };
+    const done = await action.run(
+      () => request(session, "/platform/extract-templates/" + encodeURIComponent(draft.code) + "/versions", { method: "POST", body }),
+      "Template version proposed; someone else approves it",
+    );
+    if (done) {
+      setDraft(null);
+      templates.reload();
+    }
+  };
+  const approve = async (t) => {
+    const done = await action.run(
+      () => request(session, "/platform/extract-templates/" + encodeURIComponent(t.code) + "/versions/" + t.version + "/approval", { method: "POST" }),
+      t.code + " v" + t.version + " approved",
+    );
+    if (done) templates.reload();
+  };
+  return (
+    <Panel
+      title="Extract templates"
+      subtitle="Each template names its base dataset, its columns or aggregation and the schema version its runs carry. Regulatory templates are demo layouts until the insurer's returns are agreed (D13)."
+      action={can(profile, "MANAGE_METRIC") ? <Button variant="secondary" icon={Plus} onClick={() => setDraft({ code: "REG-", name: "", kind: "REGULATORY", baseType: "POLICIES", regulator: "", note: "", definition: '{"columns":["policyRef","product","status"]}' })}>New template</Button> : null}
+    >
+      <ErrorNote error={templates.error || action.error} />
+      <DataTable
+        rows={templates.data}
+        loading={templates.loading}
+        rowKey={(t) => t.code + "-" + t.version}
+        columns={[
+          { key: "code", label: "Template", render: (t) => t.code + " v" + t.version },
+          { key: "name", label: "Name", render: (t) => t.name + (t.regulator ? " · " + t.regulator : "") },
+          { key: "kind", label: "Kind" },
+          { key: "baseType", label: "Base data" },
+          { key: "schemaVersion", label: "Schema", render: (t) => <span className="ws-mono">{t.schemaVersion}</span> },
+          { key: "definition", label: "Layout", render: (t) => <span className="ws-mono">{JSON.stringify(t.definition || {})}</span> },
+          { key: "status", label: "Status", render: (t) => <Badge tone={t.status === "APPROVED" ? "green" : t.status === "DRAFT" ? "amber" : undefined}>{t.status}</Badge> },
+          {
+            key: "act",
+            label: "",
+            render: (t) => (
+              <div className="ws-row-actions">
+                {t.status === "DRAFT" && can(profile, "APPROVE_METRIC") && t.proposedBy !== me && (
+                  <Button variant="secondary" busy={action.busy} onClick={() => approve(t)}>Approve</Button>
+                )}
+                {t.status === "DRAFT" && t.proposedBy === me && <small className="ws-hint">Needs another approver</small>}
+                {t.status === "APPROVED" && can(profile, "MANAGE_METRIC") && (
+                  <Button variant="secondary" onClick={() => setDraft({ code: t.code, name: t.name, kind: t.kind, baseType: t.baseType, regulator: t.regulator || "", note: "", definition: JSON.stringify(t.definition || {}) })}>
+                    New version
+                  </Button>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
+      {draft && (
+        <Drawer title={"Template " + draft.code} description="Columns from the base dataset, an optional filter, or groupBy with count/sum measures." size="lg" onClose={() => setDraft(null)}>
+          <FormGrid submitLabel="Propose" busy={action.busy} error={action.error} onSubmit={propose}>
+            <Field label="Code">
+              <input value={draft.code} onChange={(e) => setDraft({ ...draft, code: e.target.value.toUpperCase() })} required />
+            </Field>
+            <Field label="Kind">
+              <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
+                <option value="REGULATORY">Regulatory</option>
+                <option value="VALUATION">Valuation</option>
+              </select>
+            </Field>
+            <Field label="Name" full>
+              <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required />
+            </Field>
+            <Field label="Base data">
+              <select value={draft.baseType} onChange={(e) => setDraft({ ...draft, baseType: e.target.value })}>
+                {["POLICIES", "PREMIUMS", "CLAIMS", "COMMISSIONS", "REINSURANCE"].map((b) => <option key={b}>{b}</option>)}
+              </select>
+            </Field>
+            <Field label="Regulator / note on the form">
+              <input value={draft.regulator} onChange={(e) => setDraft({ ...draft, regulator: e.target.value })} />
+            </Field>
+            <Field label="Layout (JSON)" full hint='e.g. {"filter":{"status":["Active"]},"groupBy":["product"],"measures":[{"name":"policies","op":"count"}]}'>
+              <textarea rows={5} className="ws-mono" value={draft.definition} onChange={(e) => setDraft({ ...draft, definition: e.target.value })} />
+            </Field>
+            <Field label="What changes and why" full>
+              <input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
+    </Panel>
+  );
+}
+
+const AS_OF_RULES = { RUN_DATE: "Run date", PREVIOUS_MONTH_END: "Previous month end", PREVIOUS_QUARTER_END: "Previous quarter end" };
+const PERIOD_RULES = { NONE: "No period", PREVIOUS_MONTH: "Previous month", PREVIOUS_QUARTER: "Previous quarter" };
+
+/** EXT-ACT: scheduled extracts run as their owner with an as-of rule; nothing is sent anywhere automatically. */
+function ExtractSchedules({ session, notify, profile, templates }) {
+  const list = useResource(session, "/platform/extract-schedules", []);
+  const action = useAction(notify);
+  const [form, setForm] = useState(null);
+  const manage = can(profile, "MANAGE_METRIC");
+  const create = async () => {
+    const done = await action.run(() => request(session, "/platform/extract-schedules", { method: "POST", body: form }), "Schedule created");
+    if (done) {
+      setForm(null);
+      list.reload();
+    }
+  };
+  const runNow = async (s) => {
+    const done = await action.run(() => request(session, "/platform/extract-schedules/" + s.id + "/run", { method: "POST" }));
+    if (done) {
+      notify("Ran " + done.data.run.ref + " as of " + done.data.run.asOf + ": " + done.data.run.recordCount + " records", "success");
+      list.reload();
+    }
+  };
+  const toggle = async (s) => {
+    const done = await action.run(() => request(session, "/platform/extract-schedules/" + s.id + "/status", { method: "POST", body: { enabled: !s.enabled } }), s.enabled ? "Paused" : "Resumed");
+    if (done) list.reload();
+  };
+  return (
+    <Panel
+      title="Scheduled extracts"
+      subtitle="A schedule runs a template on its frequency as its owner, with the as-of date its rule gives (for example the previous month end). Runs appear above with the schedule named."
+      action={manage ? <Button variant="secondary" icon={Plus} onClick={() => setForm({ template: templates[0]?.code || "POLICIES", frequency: "MONTHLY", asOfRule: "PREVIOUS_MONTH_END", periodRule: "NONE", firstRunOn: "" })}>New schedule</Button> : null}
+    >
+      <ErrorNote error={list.error || action.error} />
+      <DataTable
+        rows={list.data}
+        loading={list.loading}
+        rowKey={(s) => s.id}
+        empty="No scheduled extracts"
+        columns={[
+          { key: "template", label: "Template" },
+          { key: "frequency", label: "Frequency" },
+          { key: "asOfRule", label: "As of", render: (s) => AS_OF_RULES[s.asOfRule] || s.asOfRule },
+          { key: "periodRule", label: "Period", render: (s) => PERIOD_RULES[s.periodRule] || s.periodRule },
+          { key: "nextRunOn", label: "Next run" },
+          { key: "owner", label: "Runs as" },
+          { key: "lastRunRef", label: "Last run", render: (s) => (s.lastError ? <Badge tone="red">{s.lastError}</Badge> : s.lastRunRef ? s.lastRunRef + " · " + when(s.lastRunAt) : "—") },
+          { key: "enabled", label: "", render: (s) => <Badge tone={s.enabled ? "green" : undefined}>{s.enabled ? "On" : "Paused"}</Badge> },
+          {
+            key: "act",
+            label: "",
+            render: (s) =>
+              manage ? (
+                <div className="ws-row-actions">
+                  <Button variant="secondary" busy={action.busy} onClick={() => runNow(s)}>Run now</Button>
+                  <Button variant="ghost" busy={action.busy} onClick={() => toggle(s)}>{s.enabled ? "Pause" : "Resume"}</Button>
+                </div>
+              ) : null,
+          },
+        ]}
+      />
+      {form && (
+        <Drawer title="New scheduled extract" onClose={() => setForm(null)}>
+          <FormGrid submitLabel="Create" busy={action.busy} error={action.error} onSubmit={create}>
+            <Field label="Template" full>
+              <select value={form.template} onChange={(e) => setForm({ ...form, template: e.target.value })}>
+                {templates.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Frequency">
+              <select value={form.frequency} onChange={(e) => setForm({ ...form, frequency: e.target.value })}>
+                {["DAILY", "WEEKLY", "MONTHLY", "QUARTERLY"].map((f) => <option key={f}>{f}</option>)}
+              </select>
+            </Field>
+            <Field label="As of">
+              <select value={form.asOfRule} onChange={(e) => setForm({ ...form, asOfRule: e.target.value })}>
+                {Object.entries(AS_OF_RULES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </Field>
+            <Field label="Period">
+              <select value={form.periodRule} onChange={(e) => setForm({ ...form, periodRule: e.target.value })}>
+                {Object.entries(PERIOD_RULES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </Field>
+            <Field label="First run" hint="Empty: today">
+              <input type="date" value={form.firstRunOn} onChange={(e) => setForm({ ...form, firstRunOn: e.target.value })} />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
+    </Panel>
+  );
+}
+
 function ActuarialResults({ session, notify, profile }) {
   const list = useResource(session, "/platform/actuarial-results", []);
   const action = useAction(notify);
@@ -903,6 +1138,13 @@ function ActuarialResults({ session, notify, profile }) {
       list.reload();
     }
   };
+  // RFP-IFRS: an approved result set is journalled once, by Finance, through the approved posting rules.
+  const postToLedger = async (r) => {
+    const note = window.prompt("Posting note (period, purpose)");
+    if (note === null) return;
+    const done = await action.run(() => request(session, "/platform/actuarial-results/" + r.ref + "/posting", { method: "POST", body: { note } }), r.ref + " posted: the subledger journals each movement");
+    if (done) list.reload();
+  };
   const decide = async (r, approve) => {
     const note = window.prompt(approve ? "Approval note" : "Why are the results rejected?");
     if (!note) return;
@@ -912,7 +1154,7 @@ function ActuarialResults({ session, notify, profile }) {
   return (
     <Panel
       title="Actuarial results"
-      subtitle="Valuation results name the extract they were valued from and carry a control total; they count once someone other than the submitter approves them. Finance journals approved results under its own controls."
+      subtitle="Valuation results name the extract they were valued from and carry a control total; they count once someone other than the submitter approves them. Finance then posts each line's movement since the last posted set through its approved posting rules (demo accounts until D07/D13)."
       action={can(profile, "MANAGE_METRIC") ? <Button variant="secondary" onClick={() => setForm({ extractRef: "", resultType: "RESERVES", valuationDate: "", basis: "", controlTotal: "", lines: "Term Life,BEL,0" })}>Submit results</Button> : null}
     >
       <ErrorNote error={list.error} />
@@ -938,8 +1180,25 @@ function ActuarialResults({ session, notify, profile }) {
                   <Button variant="secondary" busy={action.busy} onClick={() => decide(r, true)}>Approve</Button>
                   <Button variant="ghost" busy={action.busy} onClick={() => decide(r, false)}>Reject</Button>
                 </div>
+              ) : r.status === "APPROVED" && !r.postedAt && r.postingEvent && can(profile, "MANAGE_FINANCE") && r.submittedBy !== me && r.decidedBy !== me ? (
+                <Button variant="secondary" busy={action.busy} onClick={() => postToLedger(r)}>Post to ledger</Button>
               ) : (
                 r.decidedBy ? "By " + r.decidedBy : "—"
+              ),
+          },
+          {
+            key: "posting",
+            label: "Ledger",
+            render: (r) =>
+              r.postedAt ? (
+                <span title={(r.journals || []).map((j) => j.ref + " " + pula(j.amount)).join("\n")}>
+                  {r.postedEvents} movement(s) · {(r.journals || []).length} journal(s){r.exceptions ? " · " + r.exceptions + " exception(s)" : ""}
+                  {r.postedFromRef ? " · since " + r.postedFromRef : ""}
+                </span>
+              ) : r.postingEvent ? (
+                "Not posted"
+              ) : (
+                "Not posted (information only)"
               ),
           },
         ]}
@@ -971,5 +1230,42 @@ function ActuarialResults({ session, notify, profile }) {
         </Drawer>
       )}
     </Panel>
+  );
+}
+
+/**
+ * NS-DAT-002 / NS-DAT-003: every effective-dated dataset with its pattern (business-date period and recorded-at) and a
+ * check that no two versions overlap, and the money rounding policy in force.
+ */
+function VersionedData({ session }) {
+  const check = useResource(session, "/platform/versioned-data", []);
+  const money = useResource(session, "/public/money-policy", null);
+  return (
+    <>
+      <Panel title="Effective-dated data" subtitle="What applied on a day is decided by the effective period, never by when the version was recorded. Versions of one thing never overlap.">
+        <ErrorNote error={check.error} />
+        <DataTable
+          rows={check.data}
+          loading={check.loading}
+          rowKey={(r) => r.table}
+          columns={[
+            { key: "dataset", label: "Data" },
+            { key: "effectiveFrom", label: "Applies from", render: (r) => <span className="ws-mono">{r.effectiveFrom}</span> },
+            { key: "effectiveTo", label: "Applies to" },
+            { key: "recordedAt", label: "Recorded at", render: (r) => <span className="ws-mono">{r.recordedAt}</span> },
+            { key: "versions", label: "Versions", align: "right" },
+            { key: "ok", label: "Overlaps", render: (r) => (r.ok ? <Badge tone="green">None</Badge> : <Badge tone="red">{r.overlaps.join("; ")}</Badge>) },
+          ]}
+        />
+      </Panel>
+      {money.data && (
+        <Panel title="Money" subtitle="How every amount is rounded (configuration: nsure.money.*). Amounts are stored with two decimal places.">
+          <p>
+            {money.data.currency} · {money.data.minorUnits} minor unit(s) · rounding {money.data.roundingMode} ·{" "}
+            {money.data.roundingStage === "TOTAL" ? "only totals are rounded; lines add up to them" : "each calculated line is rounded"}
+          </p>
+        </Panel>
+      )}
+    </>
   );
 }

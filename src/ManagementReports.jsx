@@ -27,7 +27,14 @@ import { CURRENCY } from "./data";
 // cover decision (NS-DAT-005).
 
 const TONES = { good: "green", watch: "amber", alert: "red" };
-const DIMENSION = { PERIOD: "period", PRODUCT: "product", CHANNEL: "channel", SCHEME: "scheme" };
+const DIMENSION = {
+  PERIOD: "period",
+  PRODUCT: "product",
+  PRODUCT_VERSION: "product version",
+  CHANNEL: "channel",
+  SCHEME: "scheme",
+  CATEGORY: "scheme category",
+};
 
 const format = (metric) =>
   metric.value == null
@@ -36,7 +43,9 @@ const format = (metric) =>
       ? pula(metric.value)
       : metric.unit === "PERCENT"
         ? Number(metric.value).toFixed(1) + "%"
-        : Number(metric.value).toLocaleString("en-GB");
+        : metric.unit === "DAYS"
+          ? Number(metric.value).toLocaleString("en-GB", { maximumFractionDigits: 1 }) + " days"
+          : Number(metric.value).toLocaleString("en-GB", { maximumFractionDigits: 1 });
 
 const cell = (v) =>
   v == null ? "—" : typeof v === "number" ? v.toLocaleString("en-GB") : /^\d{4}-\d{2}-\d{2}T/.test(String(v)) ? when(v) : String(v);
@@ -57,7 +66,7 @@ const query = (f) =>
     .map(([k, v]) => k + "=" + encodeURIComponent(v))
     .join("&");
 
-const EMPTY = { from: "", to: "", product: "", intermediary: "", scheme: "" };
+const EMPTY = { from: "", to: "", product: "", productVersion: "", intermediary: "", scheme: "", category: "" };
 
 export default function ManagementReports({ session, notify }) {
   const [draft, setDraft] = useState(EMPTY);
@@ -115,6 +124,17 @@ export default function ManagementReports({ session, notify }) {
                 ))}
               </select>
             </Field>
+            {/* NS-SH13-002: the product terms version a policy was issued under. */}
+            <Field label="Product version">
+              <select value={draft.productVersion} onChange={set("productVersion")}>
+                <option value="">All versions</option>
+                {(dims.productVersions || []).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Channel">
               <select value={draft.intermediary} onChange={set("intermediary")}>
                 <option value="">All channels</option>
@@ -129,6 +149,16 @@ export default function ManagementReports({ session, notify }) {
               <select value={draft.scheme} onChange={set("scheme")}>
                 <option value="">All schemes</option>
                 {(dims.schemes || []).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Scheme category">
+              <select value={draft.category} onChange={set("category")}>
+                <option value="">All categories</option>
+                {(dims.categories || []).map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>

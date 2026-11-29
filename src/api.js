@@ -1,3 +1,7 @@
+
+// NS-SH12-001 / API-EX: the workspace and portals call version 1 of the API. The dev proxy and the production
+// gateway strip /api; the server serves every endpoint under /v1 (the unversioned paths stay for older clients).
+export const API_BASE = "/api/v1";
 export class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -61,7 +65,7 @@ export async function verifySignInCode(challenge, code) {
 export async function closeSession(session) {
   if (!session?.token) return;
   try {
-    await fetch("/api/auth/session", { method: "DELETE", headers: { Authorization: authorization(session) } });
+    await fetch(API_BASE + "/auth/session", { method: "DELETE", headers: { Authorization: authorization(session) } });
   } catch {
     // The server is unreachable; the token still expires on its own.
   }
@@ -117,7 +121,7 @@ export async function request(session, path, options = {}) {
 
   let response;
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(`${API_BASE}${path}`, {
       method: options.method || "GET",
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
@@ -136,7 +140,7 @@ export async function request(session, path, options = {}) {
 
 async function send(session, path, init) {
   try {
-    return await fetch(`/api${path}`, {
+    return await fetch(`${API_BASE}${path}`, {
       ...init,
       headers: { ...(session ? { Authorization: authorization(session) } : {}), ...init.headers },
     });

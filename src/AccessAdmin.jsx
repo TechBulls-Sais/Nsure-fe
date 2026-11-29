@@ -375,6 +375,7 @@ export default function AccessAdmin({ session, notify, profile }) {
 
       {tab === "approvals" && allow.readAudit && (
         <ApprovalsPanel
+          session={session}
           pending={pending}
           users={users}
           profile={profile}
@@ -765,7 +766,58 @@ function EvidencePanel({ session }) {
   );
 }
 
-function ApprovalsPanel({ pending, users, profile, busy, decide }) {
+/**
+ * NS-UX-004: what a waiting change would do — each field's value now and as proposed, and its effect (codes a login
+ * gains or loses, the users a role change reaches). Read from GET /audits/{id}/impact; nothing is applied.
+ */
+function ImpactDetails({ session, command }) {
+  const [impact, setImpact] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    request(session, "/audits/" + command.id + "/impact")
+      .then((r) => active && setImpact(r.data))
+      .catch(() => active && setFailed(true));
+    return () => {
+      active = false;
+    };
+  }, [session, command.id]);
+  if (failed || !impact) return <>{describeCommand(command)}</>;
+  const show = (v) => (v == null || v === "" ? "—" : v);
+  return (
+    <div className="approval-impact">
+      {impact.changes.length > 0 && (
+        <table className="approval-impact-changes">
+          <thead>
+            <tr>
+              <th scope="col">Field</th>
+              <th scope="col">Now</th>
+              <th scope="col">After approval</th>
+            </tr>
+          </thead>
+          <tbody>
+            {impact.changes.map((c) => (
+              <tr key={c.field}>
+                <th scope="row">{c.field}</th>
+                <td>{show(c.before)}</td>
+                <td>
+                  <strong>{show(c.after)}</strong>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <ul className="approval-impact-effects" aria-label="Effect">
+        {impact.effects.map((e) => (
+          <li key={e}>{e}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ApprovalsPanel({ session, pending, users, profile, busy, decide }) {
   const names = new Map(users.map((user) => [user.id, user.username]));
   return (
     <section className="panel">
@@ -774,7 +826,7 @@ function ApprovalsPanel({ pending, users, profile, busy, decide }) {
           <h2>Waiting for approval</h2>
           <p className="subtitle">
             Changes to users and roles take effect only when a second person approves them. Nobody approves their own
-            change.
+            change. Each shows its values now and after approval, and what it would change for whom.
           </p>
         </div>
       </div>
@@ -787,7 +839,9 @@ function ApprovalsPanel({ pending, users, profile, busy, decide }) {
               {command.actionName} {command.entityName}
               {command.resourceId ? " #" + command.resourceId : ""}
             </td>
-            <td>{describeCommand(command)}</td>
+            <td>
+              <ImpactDetails session={session} command={command} />
+            </td>
             <td>{names.get(command.makerId) || "#" + command.makerId}</td>
             <td>{when(command.madeOn)}</td>
           </>

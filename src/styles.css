@@ -5351,3 +5351,14 @@ p {
 .party-upload { display: grid; gap: 6px; margin-top: 10px; font-size: 13px; max-width: 420px; }
 .recovery-form { margin-top: 12px; display: grid; gap: 10px; }
 .recovery-form h3 { margin: 0; font-size: 16px; }
+
+/* NS-UX-003: the language switcher in the workspace top bar and the customer portal header. */
+.language-switch select {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 8px;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.15));
+  background: transparent;
+  color: inherit;
+}

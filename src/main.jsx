@@ -10,17 +10,20 @@ import { MotionProvider } from "./ui/animated";
 import { ConfirmProvider } from "./ui/overlay";
 import { applyTheme } from "./ui/theme";
 import { ToastProvider } from "./ui/toast";
+import { I18nProvider } from "./i18n";
 
 applyTheme();
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <MotionProvider>
-      <ToastProvider>
-        <ConfirmProvider>
-          <App />
-        </ConfirmProvider>
-      </ToastProvider>
-    </MotionProvider>
+    <I18nProvider>
+      <MotionProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <App />
+          </ConfirmProvider>
+        </ToastProvider>
+      </MotionProvider>
+    </I18nProvider>
   </React.StrictMode>,
 );

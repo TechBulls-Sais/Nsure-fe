@@ -256,7 +256,7 @@ async function main() {
       await explore.first().click();
       await variants(customer, "customer-cover-application");
     } else {
-      await customer.route("**/api/portfolio/shop", async (route) => {
+      await customer.route("**/api/v1/portfolio/shop", async (route) => {
         const response = await route.fetch();
         const body = await response.json();
         const shop = body.data || body;
@@ -275,7 +275,7 @@ async function main() {
         .click();
       await variants(customer, "customer-cover-application-fixture");
       // Restore the real account response; no customer or payment is modified.
-      await customer.unroute("**/api/portfolio/shop");
+      await customer.unroute("**/api/v1/portfolio/shop");
       await customer.reload();
       await settle(customer);
     }
@@ -286,7 +286,7 @@ async function main() {
       ["EXPIRED", "buy/payment?status=expired&tx=ui-check"],
       ["PENDING", "buy/payment/pending?tx=ui-check"],
     ]) {
-      await customer.route("**/api/checkout/transactions/ui-check", (r) =>
+      await customer.route("**/api/v1/checkout/transactions/ui-check", (r) =>
         r.fulfill({
           json: {
             status,
@@ -303,7 +303,7 @@ async function main() {
       );
       await customer.goto(BASE + "/#/" + route);
       await variants(customer, "payment-" + status.toLowerCase());
-      await customer.unroute("**/api/checkout/transactions/ui-check");
+      await customer.unroute("**/api/v1/checkout/transactions/ui-check");
     }
     // Public account creation and recovery are separate from staff/customer sessions.
     const publicPage = await browser.newPage({
