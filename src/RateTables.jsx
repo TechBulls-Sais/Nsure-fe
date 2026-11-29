@@ -21,6 +21,8 @@ import {
   X,
 } from "lucide-react";
 import { fetchFile, request } from "./api";
+import { withPricingInputs } from "./pricingInputs";
+import CalculationServices from "./CalculationServices";
 import { Button, Dialog, Field, can, when } from "./ui/workspace";
 import "./rate-tables.css";
 import { CURRENCY } from "./data";
@@ -284,6 +286,7 @@ export default function RateTables({ session, notify, profile }) {
         </div>
       </section>
       <CalculationTester session={session} />
+      <CalculationServices session={session} notify={notify} profile={profile} />
     </>
   );
 }
@@ -1534,7 +1537,10 @@ function CalculationTester({ session }) {
     setBusy(true);
     setError("");
     try {
-      const body = Object.fromEntries(Object.entries(form).filter(([, v]) => String(v).trim()));
+      const body = await withPricingInputs(
+        session,
+        Object.fromEntries(Object.entries(form).filter(([, v]) => String(v).trim())),
+      );
       setResult((await request(session, "/portfolio/calculation-test", { method: "POST", body })).data);
     } catch (err) {
       setResult(null);

@@ -1096,6 +1096,14 @@ export function CustomerChoices({ session, notify }) {
       if (r) setChange(null);
     }
   };
+  // NS-SH09B-002: the language the customer's messages are sent in, where a translation is approved.
+  const setLanguage = async (language) => {
+    const r = await run(
+      () => request(session, "/portfolio/shop/preferences/language", { method: "PUT", body: { language } }),
+      language === "tn" ? "Re tla go kwalela ka Setswana fa go kgonega." : "We will write to you in English.",
+    );
+    if (r) setPrefs(r.data);
+  };
   const marketing = (prefs?.purposes || []).find((p) => p.purpose === "MARKETING");
   return (
     <section className="customer-requests customer-cases" aria-labelledby="customer-choices-heading">
@@ -1120,6 +1128,28 @@ export function CustomerChoices({ session, notify }) {
               </button>
             </li>
           ))}
+          <li className="is-done">
+            <span className="customer-request-icon" aria-hidden="true">
+              <Check size={15} />
+            </span>
+            <div>
+              <strong>Language</strong>
+              <small>{prefs.language === "tn" ? "Setswana (English where no translation exists)" : "English"}</small>
+            </div>
+            <select
+              className="input"
+              aria-label="Message language"
+              value={prefs.language || "en"}
+              disabled={busy}
+              onChange={(e) => setLanguage(e.target.value)}
+            >
+              {(prefs.languages || ["en"]).map((l) => (
+                <option key={l} value={l}>
+                  {l === "tn" ? "Setswana" : l === "en" ? "English" : l}
+                </option>
+              ))}
+            </select>
+          </li>
           <li className={marketing?.status === "OPTED_IN" ? "is-done" : "is-pending"}>
             <span className="customer-request-icon" aria-hidden="true">
               {marketing?.status === "OPTED_IN" ? <Check size={15} /> : <Clock3 size={15} />}

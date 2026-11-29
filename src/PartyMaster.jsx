@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { request } from "./api";
 import { Badge, Button, DataTable, ErrorNote, Field, FormGrid, can, useAction, useResource, when } from "./ui/workspace";
+import { PartyBankAccounts } from "./PaymentDetails";
 
 // SH01 party master screens: duplicate review and steward-approved merges, the KYC checklist (screening, hit review,
 // verification source and expiry), contacts with independent approval, the relationship editor and the customer view.
@@ -440,6 +441,7 @@ export function PartyContacts({ session, profile, notify, customer, onChanged })
           </FormGrid>
         </div>
       )}
+      <PartyBankAccounts session={session} profile={profile} notify={notify} customer={customer} />
       <h3 className="section-title">Addresses</h3>
       {(c.addresses || []).length === 0 && <p className="party-sub">No address recorded.</p>}
       {(c.addresses || []).map((a) => (

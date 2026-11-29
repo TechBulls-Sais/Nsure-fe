@@ -19,6 +19,9 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+
+// NS-SH09B-002: languages templates may be written in (demo: English and Setswana).
+const LANGUAGE_NAMES = { en: "English", tn: "Setswana" };
 import "./communications.css";
 
 // SH09B communications: the message log (queued → delivered, suppressed with a reason, failed queue with retry),
@@ -664,6 +667,11 @@ function Templates({ session, notify, profile }) {
           columns={[
             { key: "code", label: "Code", render: (t) => <span className="ws-mono">{t.code}</span> },
             { key: "version", label: "Version", render: (t) => "v" + t.version },
+            {
+              key: "language",
+              label: "Language",
+              render: (t) => (LANGUAGE_NAMES[t.language] || t.language || "English") + (t.variantOf ? " · of " + t.variantOf : ""),
+            },
             { key: "eventType", label: "Event" },
             {
               key: "channel",
@@ -892,6 +900,25 @@ function TemplateForm({ session, notify, draft, onCancel, onSaved }) {
             <option value="SMS">SMS</option>
           </select>
         </Field>
+        <Field label="Language" hint="A translation names the template it translates">
+          <select value={form.language || "en"} onChange={set("language")} disabled={form.locked}>
+            {Object.entries(LANGUAGE_NAMES).map(([code, name]) => (
+              <option key={code} value={code}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {(form.language || "en") !== "en" && (
+          <Field label="Translates template" hint="Code of the English template, same event, channel and audience">
+            <input
+              value={form.variantOf || ""}
+              onChange={(e) => setForm({ ...form, variantOf: e.target.value.toUpperCase() })}
+              disabled={form.locked}
+              required
+            />
+          </Field>
+        )}
         <Field label="Audience">
           <select value={form.audience} onChange={set("audience")} disabled={form.locked}>
             <option value="CUSTOMER">Customer</option>
@@ -1020,6 +1047,36 @@ function Preferences({ session, notify, profile, onChange }) {
             <p className="com-sub">
               {data.customerName} · {data.customerRef}
             </p>
+            {/* NS-SH09B-002: the language messages are sent in, where an approved translated template exists. */}
+            <div className="com-lookup">
+              <label className="com-sub" htmlFor="com-language">
+                Message language
+              </label>
+              <select
+                id="com-language"
+                value={data.language || "en"}
+                disabled={!can(profile, "MANAGE_COMMUNICATION") || save.busy}
+                onChange={async (e) => {
+                  const language = e.target.value;
+                  const r = await save.run(
+                    () =>
+                      request(session, "/communications/preferences/" + encodeURIComponent(data.customerRef) + "/language", {
+                        method: "PUT",
+                        body: { language },
+                      }),
+                    "Language saved",
+                  );
+                  if (r) setData(r.data);
+                }}
+              >
+                {(data.languages || ["en"]).map((l) => (
+                  <option key={l} value={l}>
+                    {LANGUAGE_NAMES[l] || l}
+                  </option>
+                ))}
+              </select>
+              <small className="com-sub">English is sent when no approved translation of a template exists.</small>
+            </div>
             <DataTable
               rows={data.channels}
               rowKey={(c) => c.channel}

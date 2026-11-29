@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Download, FileUp, Plus, Send } from "lucide-react";
+import { withPricingInputs } from "./pricingInputs";
 import { fetchFile, request, uploadFile } from "./api";
 import { Badge, Button, DataTable, Drawer, ErrorNote, Field, FormGrid, Heading, Panel, Stat, pula, useAction, useResource, when } from "./ui/workspace";
 
@@ -100,7 +101,9 @@ export default function PartnerPortal({ session, notify }) {
   };
   const priceIt = async () => {
     const done = await action.run(() =>
-      request(session, "/ops/portal/quote", { method: "POST", body: { customerRef: quote.customerRef, product: quote.product, tier: quote.tier } }),
+      withPricingInputs(session, { customerRef: quote.customerRef, product: quote.product, tier: quote.tier }).then((body) =>
+        request(session, "/ops/portal/quote", { method: "POST", body }),
+      ),
     );
     if (done) setQuote({ ...quote, result: done.data });
   };
@@ -282,6 +285,34 @@ export default function PartnerPortal({ session, notify }) {
               ]}
             />
           </Panel>
+          {/* NS-SH06-006: an upline sees its authorised hierarchy below it, and nothing outside it. */}
+          {(p.downline || []).length > 0 && (
+            <Panel title="My downline" subtitle="Intermediaries reporting to you, their book and the override you earn on it.">
+              <DataTable
+                rows={p.downline}
+                rowKey={(r) => r.ref}
+                columns={[
+                  { key: "name", label: "Intermediary", render: (r) => r.name + " (" + r.ref + ")" },
+                  { key: "level", label: "Level", render: (r) => label(r.level) },
+                  { key: "status", label: "Status", render: (r) => label(r.status) },
+                  { key: "openPolicies", label: "Policies", align: "right" },
+                  { key: "commissionAccrued", label: "Their commission", align: "right", render: (r) => pula(r.commissionAccrued) },
+                  { key: "overrideEarned", label: "Your override", align: "right", render: (r) => pula(r.overrideEarned) },
+                ]}
+              />
+              <DataTable
+                rows={p.downlinePolicies || []}
+                rowKey={(r) => r.recordRef + r.intermediaryRef}
+                empty="No downline policies in force"
+                columns={[
+                  { key: "recordRef", label: "Policy" },
+                  { key: "product", label: "Product" },
+                  { key: "intermediaryName", label: "Serviced by" },
+                  { key: "status", label: "Status", render: (r) => label(r.status) },
+                ]}
+              />
+            </Panel>
+          )}
           {/* NS-SH06-006: the intermediary's own commission statements. */}
           <Panel title="My statements">
             <DataTable

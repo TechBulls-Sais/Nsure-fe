@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { fetchFile, newIdempotencyKey, request, uploadFile } from "./api";
+import ClaimBenefitLines from "./ClaimSplits";
 import { money } from "./data";
 import { useConfirm } from "./ui/overlay";
 import { can as holds } from "./ui/workspace";
@@ -1385,6 +1386,18 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
         </div>
       )}
 
+      <ClaimBenefitLines
+        session={session}
+        claim={c}
+        profile={profile}
+        notify={notify}
+        onChanged={async () => {
+          // A line's payout may have moved the claim (Paid, Payout Failed): show it as the server has it.
+          const all = await request(session, "/portfolio/claims");
+          const fresh = (all.data || []).find((row) => row.id === c.id);
+          if (fresh && fresh.version !== c.version) onUpdated(fresh);
+        }}
+      />
       <h3 className="section-title">Payee</h3>
       {editPayee ? (
         <form

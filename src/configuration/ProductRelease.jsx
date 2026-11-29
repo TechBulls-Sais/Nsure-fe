@@ -167,6 +167,18 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
               <strong>{(manifest.goldenCases || []).map((g) => "#" + g.id + " b" + g.baseline).join(", ") || "—"}</strong>
             </div>
             <div>
+              <small>Calculation formulas (NS-SH02-002)</small>
+              <strong>{(manifest.formulas || []).map((f) => f.use + ": " + f.formula).join(", ") || "—"}</strong>
+            </div>
+            <div>
+              <small>Typed benefits (NS-SH02-001)</small>
+              <strong>
+                {(manifest.rules?.benefits || [])
+                  .map((b) => b.code.toLowerCase().replaceAll("_", " ") + " on " + b.event.toLowerCase().replaceAll("_", " "))
+                  .join(", ") || "—"}
+              </strong>
+            </div>
+            <div>
               <small>Checksum</small>
               <strong title={c.manifestChecksum}>
                 {(c.manifestChecksum || "").slice(0, 16)}… ·{" "}

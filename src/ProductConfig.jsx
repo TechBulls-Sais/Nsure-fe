@@ -831,7 +831,8 @@ export default function ProductConfig({ session, products = [], profile, records
                 </p>
                 <h3 className="section-title">Product rules</h3>
                 <p className="config-field-hint">
-                  Typed values with an owner each. Nothing entered here is executed. Release needs the age basis,
+                  Typed values with an owner each. Nothing entered here is executed. Release needs typed benefits, the claim
+                  calculation and billing rules, the age basis,
                   the refund and the termination rules.
                 </p>
                 <div className="field-grid">
@@ -856,6 +857,12 @@ export default function ProductConfig({ session, products = [], profile, records
                               </option>
                             ))}
                           </select>
+                        </Field>
+                      );
+                    if (r.type === "BENEFITS")
+                      return (
+                        <Field key={r.key} label={label} hint={hint} full>
+                          <BenefitDefinitions value={value || []} schema={r.itemSchema || {}} onChange={setRule} />
                         </Field>
                       );
                     if (r.type === "LIST")
@@ -1080,5 +1087,75 @@ export default function ProductConfig({ session, products = [], profile, records
         </aside>
       </div>
     </>
+  );
+}
+
+// NS-SH02-001: typed benefit definitions (code, the insured event that pays it, amount basis, value, waiting period)
+// instead of free text. The server validates each item against the rule catalogue's schema.
+function BenefitDefinitions({ value, schema, onChange }) {
+  const rows = Array.isArray(value) ? value : [];
+  const set = (i, key, v) => onChange(rows.map((row, j) => (j === i ? { ...row, [key]: v } : row)));
+  const text = (s) => String(s).toLowerCase().replaceAll("_", " ");
+  return (
+    <div className="config-benefits">
+      {rows.length === 0 && <p className="config-field-hint">No typed benefits yet. Release needs at least one.</p>}
+      {rows.map((row, i) => (
+        <div key={i} className="field-grid" style={{ marginBottom: 8 }}>
+          <select className="input" value={row.code || ""} onChange={(e) => set(i, "code", e.target.value)} aria-label="Benefit">
+            <option value="">Benefit…</option>
+            {(schema.code || []).map((c) => (
+              <option key={c} value={c}>
+                {text(c)}
+              </option>
+            ))}
+          </select>
+          <select className="input" value={row.event || ""} onChange={(e) => set(i, "event", e.target.value)} aria-label="Paid on">
+            <option value="">Paid on…</option>
+            {(schema.event || []).map((c) => (
+              <option key={c} value={c}>
+                {text(c)}
+              </option>
+            ))}
+          </select>
+          <select className="input" value={row.basis || ""} onChange={(e) => set(i, "basis", e.target.value)} aria-label="Amount basis">
+            <option value="">Amount basis…</option>
+            {(schema.basis || []).map((c) => (
+              <option key={c} value={c}>
+                {text(c)}
+              </option>
+            ))}
+          </select>
+          <input
+            className="input"
+            type="number"
+            min="1"
+            placeholder={row.basis === "SUM_ASSURED_PERCENT" ? "% of sum assured" : row.basis === "DAILY_BENEFIT" ? "per day" : "amount"}
+            value={row.value ?? ""}
+            onChange={(e) => set(i, "value", e.target.value)}
+            aria-label="Value"
+          />
+          <input
+            className="input"
+            type="number"
+            min="0"
+            max="36"
+            placeholder="waiting months"
+            value={row.waitingMonths ?? ""}
+            onChange={(e) => set(i, "waitingMonths", e.target.value)}
+            aria-label="Waiting months"
+          />
+          <button type="button" className="btn secondary" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="btn secondary"
+        onClick={() => onChange([...rows, { code: "", event: "", basis: "SUM_ASSURED_PERCENT", value: "", waitingMonths: 0 }])}
+      >
+        Add benefit
+      </button>
+    </div>
   );
 }
