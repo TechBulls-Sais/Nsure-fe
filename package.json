@@ -19,7 +19,7 @@
     "test:all": "node scripts/landing-smoke.cjs && node scripts/smoke.cjs && node scripts/intelligence-smoke.cjs && node scripts/select-smoke.cjs && node scripts/product-config-smoke.cjs"
   },
   "dependencies": {
-    "@radix-ui/react-select": "^2.3.7",
+    "@radix-ui/react-select": "^2.4.1",
     "animejs": "^4.5.0",
     "lucide-react": "^0.468.0",
     "motion": "^13.4.5",
