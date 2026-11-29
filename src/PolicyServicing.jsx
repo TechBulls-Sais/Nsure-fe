@@ -20,6 +20,7 @@ import {
   when,
 } from "./ui/workspace";
 import { CURRENCY } from "./data";
+import { PolicyOptionsPanel, ProductOptionsAdmin, Savings, SavingsAccountPanel } from "./SavingsAndOptions";
 
 // IL03 policy administration and IL04 family administration: previewed endorsements, dated insured lives,
 // contractual benefits the product defines, reinstatements and reasoned terminations.
@@ -109,6 +110,7 @@ export default function PolicyServicing({ session, notify, profile }) {
           ["endorsements", "Endorsements"],
           ["benefits", "Benefits & reinstatements"],
           ["reviews", "Life reviews"],
+          ["savings", "Savings"],
           ["rules", "Product rules"],
         ]}
       />
@@ -118,7 +120,13 @@ export default function PolicyServicing({ session, notify, profile }) {
       )}
       {tab === "benefits" && <Benefits session={session} notify={notify} profile={profile} onChange={summary.reload} />}
       {tab === "reviews" && <Reviews session={session} notify={notify} profile={profile} onChange={summary.reload} />}
-      {tab === "rules" && <Rules session={session} notify={notify} profile={profile} />}
+      {tab === "savings" && <Savings session={session} notify={notify} profile={profile} />}
+      {tab === "rules" && (
+        <>
+          <Rules session={session} notify={notify} profile={profile} />
+          <ProductOptionsAdmin session={session} notify={notify} profile={profile} />
+        </>
+      )}
       {open && (
         <PolicyDrawer
           session={session}
@@ -564,6 +572,9 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
               </>
             )}
           </Panel>
+
+          <PolicyOptionsPanel session={session} policyRef={policyRef} />
+          <SavingsAccountPanel session={session} notify={notify} profile={profile} policyRef={policyRef} product={p.product} />
 
           <Panel title="Cover history" subtitle="Sum assured and premium over time: at issue, then after each applied change.">
             <DataTable
