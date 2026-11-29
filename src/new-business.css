@@ -54,3 +54,43 @@
   margin: 0;
   font-weight: 600;
 }
+
+/* Section 06 options and term elected with a quote (PACK-TERM, PACK-FUN, CC-CASH, RFP-ENDOW). */
+.nb-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: flex-end;
+}
+.nb-option {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.nb-option label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.nb-option input[type="number"] {
+  width: 140px;
+}
+.ws-facts {
+  display: grid;
+  grid-template-columns: minmax(140px, max-content) 1fr;
+  gap: 4px 16px;
+  margin: 0 0 12px;
+}
+.ws-facts dt {
+  color: var(--muted, #667);
+}
+.ws-facts dd {
+  margin: 0;
+}
+.ws-statement {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 8px;
+}

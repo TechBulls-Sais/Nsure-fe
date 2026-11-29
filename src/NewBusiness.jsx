@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { FileSignature, Plus, Save, X } from "lucide-react";
 import { request } from "./api";
 import { Badge, Button, DataTable, ErrorNote, Panel, can, pula, useAction, useResource, when } from "./ui/workspace";
+import { OptionPicker } from "./SavingsAndOptions";
 
 // IL01 new business workspace: the cross-application missing-evidence queue and a side-by-side quote comparison.
 
@@ -65,6 +66,10 @@ export function QuoteComparison({ session, customers = [], products = [], notify
   const [product, setProduct] = useState(products[0]?.name || "");
   const [tier, setTier] = useState("");
   const [prices, setPrices] = useState({});
+  // PACK-TERM/PACK-FUN/CC-CASH/RFP-ENDOW: the options and term elected with the plan, priced on the server.
+  const [choice, setChoice] = useState({ options: [] });
+  const keyOf = (p) => p.product + "|" + p.tier + "|" + JSON.stringify(p.options || []) + "|" + (p.termYears || "");
+  const inputs = (p) => ({ product: p.product, tier: p.tier, options: p.options || [], termYears: p.termYears });
   const action = useAction(notify);
   const saved = useResource(
     session,
@@ -76,6 +81,7 @@ export function QuoteComparison({ session, customers = [], products = [], notify
   useEffect(() => {
     const first = tiersOf(product)[0];
     setTier(first?.name || "");
+    setChoice({ options: [] });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product]);
   // Every pick is priced on the server for the chosen customer (flat or rated); nothing is priced in the browser.
@@ -83,8 +89,8 @@ export function QuoteComparison({ session, customers = [], products = [], notify
     let live = true;
     if (!customerRef) return undefined;
     picks.forEach((p) => {
-      const key = p.product + "|" + p.tier;
-      request(session, "/portfolio/quote", { method: "POST", body: { customerRef, product: p.product, tier: p.tier } })
+      const key = keyOf(p);
+      request(session, "/portfolio/quote", { method: "POST", body: { customerRef, ...inputs(p) } })
         .then((r) => live && setPrices((all) => ({ ...all, [key]: { quote: r.data } })))
         .catch((e) => live && setPrices((all) => ({ ...all, [key]: { error: e.message } })));
     });
@@ -94,12 +100,13 @@ export function QuoteComparison({ session, customers = [], products = [], notify
   }, [session, customerRef, picks]);
   const add = () => {
     if (!product || !tier || picks.length >= MAX_COMPARE) return;
-    if (picks.some((p) => p.product === product && p.tier === tier)) return;
-    setPicks([...picks, { product, tier }]);
+    const pick = { product, tier, options: choice.options, termYears: choice.termYears };
+    if (picks.some((p) => keyOf(p) === keyOf(pick))) return;
+    setPicks([...picks, pick]);
   };
   const saveQuote = async (p) => {
     const done = await action.run(
-      () => request(session, "/portfolio/quotes", { method: "POST", body: { customerRef, product: p.product, tier: p.tier } }),
+      () => request(session, "/portfolio/quotes", { method: "POST", body: { customerRef, ...inputs(p) } }),
       "Quote saved",
     );
     if (done) saved.reload();
@@ -158,6 +165,7 @@ export function QuoteComparison({ session, customers = [], products = [], notify
               ))}
             </select>
           </label>
+          <OptionPicker product={product} value={choice} onChange={setChoice} />
           <Button icon={Plus} variant="secondary" disabled={!tier || picks.length >= MAX_COMPARE} onClick={add}>
             Add to comparison
           </Button>
@@ -168,7 +176,7 @@ export function QuoteComparison({ session, customers = [], products = [], notify
         ) : (
           <div className="nb-compare-grid">
             {picks.map((p) => {
-              const key = p.product + "|" + p.tier;
+              const key = keyOf(p);
               const t = tiersOf(p.product).find((x) => x.name === p.tier) || {};
               const price = prices[key];
               return (
@@ -200,6 +208,23 @@ export function QuoteComparison({ session, customers = [], products = [], notify
                     </dd>
                     <dt>Pricing</dt>
                     <dd>{price?.quote?.rated ? "Rated by age (" + price.quote.rateTableVersion + ")" : "Flat plan premium"}</dd>
+                    {price?.quote?.termYears && (
+                      <>
+                        <dt>Term</dt>
+                        <dd>
+                          {price.quote.termYears} years
+                          {Number(price.quote.termFactor) !== 1 ? " (factor " + price.quote.termFactor + ")" : ""}
+                        </dd>
+                      </>
+                    )}
+                    {(price?.quote?.options || []).map((o) => (
+                      <React.Fragment key={o.code}>
+                        <dt>{o.label}</dt>
+                        <dd>
+                          {pula(o.monthlyPremium)} <small className="ws-hint">{o.basis}</small>
+                        </dd>
+                      </React.Fragment>
+                    ))}
                     <dt>Benefits</dt>
                     <dd>{t.benefits || "As described in the product terms"}</dd>
                   </dl>

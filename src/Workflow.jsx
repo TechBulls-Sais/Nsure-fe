@@ -2214,6 +2214,8 @@ export function ClaimLodgeForm({ policies = [], onSave, onCancel, submitLabel = 
           <select name="type" className="input" defaultValue="Death benefit">
             <option>Death benefit</option>
             <option>Funeral benefit</option>
+            {/* PACK-FUN: an accident is covered from day one and, on funeral cover, pays the double accidental benefit. */}
+            <option>Accidental death</option>
             <option>Disability benefit</option>
             <option>Hospital admission</option>
           </select>

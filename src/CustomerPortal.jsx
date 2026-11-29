@@ -35,6 +35,7 @@ import { PaymentResult, PolicyPayment, useDeclarationLock, useDeclaredPolicies }
 import { CustomerCases, CustomerChoices } from "./ServiceDesk";
 import { ThemeSwitch } from "./ui/workspace";
 import { LanguageSwitch, useI18n } from "./i18n";
+import { OptionPicker } from "./SavingsAndOptions";
 
 // Beneficiaries can be changed while the purchase is pending and while the policy is in force (with or without cover).
 const BENEFICIARY_STATES = ["Pending Payment", ...IN_FORCE_STATES];
@@ -241,6 +242,9 @@ export default function CustomerPortal({
   const [resume, setResume] = useState(null);
   const [terms, setTerms] = useState([]);
   const [termYears, setTermYears] = useState("");
+  // PACK-TERM/PACK-FUN/CC-CASH: options the customer elects with the plan; priced on the server with it.
+  const [extras, setExtras] = useState({ options: [] });
+  useEffect(() => setExtras({ options: [] }), [choice]);
   const applications = shop?.applications || [];
   const drafts = shop?.drafts || [];
   const offers = shop?.offers || {};
@@ -302,7 +306,7 @@ export default function CustomerPortal({
   const priced = useLifeQuote(
     session,
     "/portfolio/shop/quote",
-    { product: choice, tier: tierChoice, lives: livesBody(completeLives(lives)) },
+    { product: choice, tier: tierChoice, lives: livesBody(completeLives(lives)), options: extras.options },
     Boolean(rated && canRequest),
   );
 
@@ -398,6 +402,7 @@ export default function CustomerPortal({
           disclosures: answers,
           occupation: occupation || undefined,
           ...(terms.length && termYears ? { termYears: Number(termYears) } : {}),
+          ...(extras.options.length ? { options: extras.options } : {}),
           declarationAccepted: appDeclared,
           ...(draftRef ? { draftRef } : {}),
         },
@@ -1392,6 +1397,7 @@ export default function CustomerPortal({
                       )}
                       <fieldset className="customer-tiers customer-questions">
                         <legend>A few questions about you</legend>
+                        <OptionPicker product={choice} value={extras} onChange={setExtras} hideTerm />
                         {terms.length > 0 && (
                           <label className="customer-question">
                             <span>Policy term</span>
