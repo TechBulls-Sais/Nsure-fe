@@ -93,7 +93,12 @@ export default function Distribution({ session, notify, profile }) {
       {tab === "intermediaries" && (
         <Intermediaries session={session} notify={notify} profile={profile} resource={intermediaries} />
       )}
-      {tab === "rules" && <Rules session={session} notify={notify} profile={profile} />}
+      {tab === "rules" && (
+        <>
+          <Rules session={session} notify={notify} profile={profile} />
+          <OverrideRules session={session} notify={notify} profile={profile} />
+        </>
+      )}
       {tab === "assignments" && (
         <Assignments
           session={session}
@@ -475,6 +480,172 @@ function Rules({ session, notify, profile }) {
           columns={[
             { key: "product", label: "Product" },
             { key: "intermediaryType", label: "Type", render: (r) => (r.intermediaryType === "BROKER" ? "Broker" : "Agent") },
+            {
+              key: "initialRatePercent",
+              label: "First premium",
+              align: "right",
+              sortValue: (r) => Number(r.initialRatePercent),
+              render: (r) => pct(r.initialRatePercent),
+            },
+            {
+              key: "renewalRatePercent",
+              label: "Renewal",
+              align: "right",
+              sortValue: (r) => Number(r.renewalRatePercent),
+              render: (r) => pct(r.renewalRatePercent),
+            },
+            { key: "effectiveFrom", label: "Effective from" },
+            {
+              key: "current",
+              label: "State",
+              sortValue: ruleState,
+              render: (r) =>
+                r.current ? <Badge tone="green">In force</Badge> : r.effectiveFrom > today() ? <Badge tone="blue">Scheduled</Badge> : <Badge tone="amber">Superseded</Badge>,
+            },
+            { key: "createdBy", label: "Added by" },
+          ]}
+        />
+      </Panel>
+    </>
+  );
+}
+
+// ── override commission (NS-SH06-004) ───────────────────────────────────────────────────────────
+
+function OverrideRules({ session, notify, profile }) {
+  const rules = useResource(session, "/distribution/commission-override-rules", []);
+  const products = useResource(session, "/public/products", []);
+  const [form, setForm] = useState(null);
+  const action = useAction(notify);
+  const names = (products.data || []).map((p) => p.name);
+
+  const save = async () => {
+    const done = await action.run(
+      () => request(session, "/distribution/commission-override-rules", { method: "POST", body: form }),
+      "Override rule added",
+    );
+    if (done) {
+      setForm(null);
+      rules.reload();
+    }
+  };
+
+  const ruleState = (r) => (r.current ? "In force" : r.effectiveFrom > today() ? "Scheduled" : "Superseded");
+
+  return (
+    <>
+      {form && (
+        <Drawer
+          title="New override rule"
+          description="An override is extra commission for the upline; the intermediary that wrote the business keeps its own rate in full."
+          onClose={() => setForm(null)}
+        >
+          <FormGrid submitLabel="Add rule" busy={action.busy} error={action.error} onSubmit={save}>
+            <Field label="Product">
+              <select value={form.product} onChange={(e) => setForm({ ...form, product: e.target.value })} required>
+                <option value="">Choose a product</option>
+                {names.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Earned by">
+              <select
+                value={form.intermediaryType}
+                onChange={(e) => setForm({ ...form, intermediaryType: e.target.value })}
+              >
+                <option value="AGENT">Agent</option>
+                <option value="BROKER">Broker</option>
+              </select>
+            </Field>
+            <Field label="Tier">
+              <select value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
+                <option value="1">1 — the writing intermediary's parent</option>
+                <option value="2">2 — one level above that</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+              </select>
+            </Field>
+            <Field label="First-premium rate (%)">
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                value={form.initialRatePercent}
+                onChange={(e) => setForm({ ...form, initialRatePercent: e.target.value })}
+                required
+              />
+            </Field>
+            <Field label="Renewal rate (%)">
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                value={form.renewalRatePercent}
+                onChange={(e) => setForm({ ...form, renewalRatePercent: e.target.value })}
+                required
+              />
+            </Field>
+            <Field label="Effective from">
+              <input
+                type="date"
+                value={form.effectiveFrom}
+                onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })}
+                required
+              />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
+      <Panel
+        title="Override commission"
+        subtitle="Paid up the hierarchy on business written below, in addition to the writing intermediary's own commission. Rates are a configuration boundary; the contractual terms sit with decision D08."
+        action={
+          can(profile, "MANAGE_DISTRIBUTION") && (
+            <Button
+              icon={Plus}
+              onClick={() =>
+                setForm({
+                  product: "",
+                  intermediaryType: "AGENT",
+                  tier: "1",
+                  initialRatePercent: "",
+                  renewalRatePercent: "",
+                  effectiveFrom: today(),
+                })
+              }
+            >
+              New override
+            </Button>
+          )
+        }
+      >
+        <ErrorNote error={rules.error} />
+        <DataTable
+          rows={rules.data}
+          loading={rules.loading}
+          rowKey={(r) => r.id}
+          empty="No override rules"
+          emptyDetail="Without one, a parent earns nothing on business its downline writes."
+          searchPlaceholder="Search product, type, added by…"
+          columns={[
+            { key: "product", label: "Product" },
+            {
+              key: "tier",
+              label: "Tier",
+              align: "right",
+              sortValue: (r) => Number(r.tier),
+              render: (r) => r.tier,
+            },
+            {
+              key: "intermediaryType",
+              label: "Earned by",
+              render: (r) => (r.intermediaryType === "BROKER" ? "Broker" : "Agent"),
+            },
             {
               key: "initialRatePercent",
               label: "First premium",
@@ -1068,6 +1239,7 @@ const EXCEPTION_REASONS = {
   NO_ASSIGNMENT: "Sold by an intermediary, not assigned",
   NO_RULE: "No commission rule",
   NOT_IN_AGREEMENT: "Outside the agreement",
+  OVER_MAX_RATE: "Over the permitted total rate",
 };
 
 function CommissionExceptions({ session, notify, profile }) {
