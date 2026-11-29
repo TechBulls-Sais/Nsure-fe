@@ -454,3 +454,250 @@ export function CensusTermsBar({ session, notify, profile, schemeRef, onChange }
     </div>
   );
 }
+
+// ── member arrears (NS-GL05-004) ────────────────────────────────────────────────────────────────
+
+const MEMBER_STAGE_TONES = { DUE: "blue", IN_GRACE: "amber", SUSPENDABLE: "red", CANCELLABLE: "red" };
+
+/**
+ * Members of this scheme whose own invoice line is unpaid after its period: the member grace period, when the member
+ * may be suspended and when a suspended member's cover may be cancelled, and what blocks adverse action (their own
+ * disputed line, unallocated sponsor money, a disability benefit in payment with cover continuing). Suspending or
+ * cancelling with something unresolved escalates instead; cancellation is someone other than who suspended.
+ */
+export function MemberArrearsPanel({ session, notify, profile, scheme, onChange }) {
+  const bill = can(profile, "BILL_SCHEME");
+  const arrears = useResource(session, "/group/member-arrears", []);
+  const [acting, setActing] = useState(null); // { row, kind: "suspend"|"cancel", reason }
+  const [history, setHistory] = useState(null); // row
+  const action = useAction(inlineErrors(notify));
+  const rows = (arrears.data || []).filter((r) => r.schemeRef === scheme.ref);
+  const submit = async () => {
+    const path = acting.kind === "suspend" ? "suspend-for-arrears" : "cancel-for-arrears";
+    const r = await action.run(
+      () => request(session, `/group/members/${acting.row.memberId}/${path}`, { method: "POST", body: { reason: acting.reason } }),
+      null,
+    );
+    if (r) {
+      notify?.(
+        r.data.outcome === "ESCALATED"
+          ? `Escalated, nothing changed: ${r.data.blockers.join("; ")}`
+          : acting.kind === "suspend"
+          ? `${acting.row.memberName} suspended for arrears`
+          : `${acting.row.memberName}'s cover cancelled from ${day(r.data.effectiveDate)}`,
+        r.data.outcome === "ESCALATED" ? "warning" : "success",
+      );
+      setActing(null);
+      arrears.reload();
+      onChange?.();
+    }
+  };
+  return (
+    <Panel
+      title="Member arrears"
+      subtitle="Members' own unpaid lines: suspension after the member grace period, cancellation after the cancellation period. Disputes, unallocated money or a disability benefit in payment escalate first."
+    >
+      <ErrorNote error={arrears.error} />
+      <DataTable
+        rows={rows}
+        loading={arrears.loading}
+        rowKey={(r) => `${r.memberId}-${r.invoiceRef}`}
+        empty="No member arrears"
+        emptyDetail="Every member line is paid, or still inside its billing period."
+        searchPlaceholder="Search member or invoice…"
+        columns={[
+          { key: "memberName", label: "Member", render: (r) => (
+            <span>
+              <strong>{r.memberName}</strong> <span className="ws-mono">{r.memberKey}</span>
+            </span>
+          ) },
+          { key: "invoiceRef", label: "Invoice", render: (r) => <span className="ws-mono">{r.invoiceRef}</span> },
+          { key: "owed", label: "Owed", align: "right", render: (r) => pula(r.owed) },
+          { key: "stage", label: "Stage", render: (r) => (
+            <span title={`Grace ends ${day(r.graceEnds)} · cancellable from ${day(r.cancellableFrom)}`}>
+              <Badge tone={MEMBER_STAGE_TONES[r.stage]}>{label(r.stage)}</Badge>
+              {r.disputed && <Badge tone="amber">Disputed</Badge>}
+            </span>
+          ) },
+          { key: "memberStatus", label: "Member", render: (r) => label(r.memberStatus) },
+          { key: "blockers", label: "Resolve first", render: (r) =>
+            r.blockers?.length ? <span className="ga-bad">{r.blockers.join("; ")}</span> : <span className="ga-muted">Nothing</span> },
+          { key: "actions", label: "", render: (r) => (
+            <span>
+              <Button variant="secondary" onClick={() => setHistory(r)}>History</Button>{" "}
+              {bill && ["SUSPENDABLE", "CANCELLABLE"].includes(r.stage) && r.memberStatus !== "SUSPENDED" && r.memberStatus !== "CEASED" && (
+                <Button variant="secondary" onClick={() => setActing({ row: r, kind: "suspend", reason: "" })}>Suspend</Button>
+              )}
+              {bill && r.stage === "CANCELLABLE" && r.memberStatus === "SUSPENDED" && (
+                <Button variant="secondary" onClick={() => setActing({ row: r, kind: "cancel", reason: "" })}>Cancel cover</Button>
+              )}
+            </span>
+          ) },
+        ]}
+      />
+      {acting && (
+        <FormGrid
+          onSubmit={submit}
+          busy={action.busy}
+          error={action.error}
+          submitLabel={acting.kind === "suspend" ? `Suspend ${acting.row.memberKey}` : `Cancel ${acting.row.memberKey}'s cover`}
+          extra={
+            <Button type="button" variant="secondary" onClick={() => setActing(null)}>
+              Back
+            </Button>
+          }
+        >
+          <Field
+            label="Reason"
+            full
+            hint={
+              acting.kind === "suspend"
+                ? "Cover and premium stop from today; someone can reactivate the member."
+                : "Cover ends the day before the unpaid period; invoiced months after it are credited. Someone other than who suspended decides."
+            }
+          >
+            <textarea className="textarea" rows={2} maxLength={500} value={acting.reason} onChange={(e) => setActing({ ...acting, reason: e.target.value })} required />
+          </Field>
+        </FormGrid>
+      )}
+      {history && <MemberArrearsHistory session={session} row={history} onClose={() => setHistory(null)} />}
+    </Panel>
+  );
+}
+
+function MemberArrearsHistory({ session, row, onClose }) {
+  const steps = useResource(session, `/group/members/${row.memberId}/arrears-history`, []);
+  return (
+    <Drawer title={`Arrears history · ${row.memberName}`} description="Every suspension, cancellation and escalation, with who and why (audit evidence)." onClose={onClose}>
+      <ErrorNote error={steps.error} />
+      <DataTable
+        rows={steps.data || []}
+        loading={steps.loading}
+        rowKey={(s, i) => `${s.actedAt}-${i}`}
+        empty="No arrears action yet"
+        columns={[
+          { key: "action", label: "Step", render: (s) => label(s.action) },
+          { key: "outcome", label: "Outcome", render: (s) => <Badge tone={s.outcome === "DONE" ? "green" : "amber"}>{label(s.outcome)}</Badge> },
+          { key: "invoiceRef", label: "Invoice", render: (s) => <span className="ws-mono">{s.invoiceRef}</span> },
+          { key: "effectiveDate", label: "From", render: (s) => day(s.effectiveDate) },
+          { key: "reason", label: "Reason", render: (s) => (
+            <span>
+              {s.reason}
+              {s.blockers && <span className="ga-bad"> · {s.blockers}</span>}
+            </span>
+          ) },
+          { key: "actedBy", label: "By", render: (s) => `${s.actedBy} · ${when(s.actedAt)}` },
+        ]}
+      />
+    </Drawer>
+  );
+}
+
+// ── census checkpoints and resume (NS-GL04-006) ────────────────────────────────────────────────
+
+const PHASE_TONES = { VALIDATED: "blue", STARTED: "blue", APPLYING: "green", RESUMED: "amber", FAILED: "red", APPLIED: "green" };
+
+/**
+ * A census batch's execution checkpoints. A PARTIAL batch commits in blocks, each with a checkpoint; when a block
+ * fails the batch is INTERRUPTED and resumes after the last committed checkpoint without applying any row twice. A
+ * failure drill (local and demo installations) commits a PARTIAL batch in small blocks and fails at a chosen line.
+ */
+export function CensusCheckpoints({ session, notify, batch, canProcess, onChange }) {
+  const checkpoints = useResource(session, `/group/census-batches/${encodeURIComponent(batch.ref)}/checkpoints`, []);
+  const action = useAction(inlineErrors(notify));
+  const [drill, setDrill] = useState(null); // { blockRows, line }
+  const interrupted = ["INTERRUPTED", "APPLYING"].includes(batch.status);
+  const after = async (r) => {
+    checkpoints.reload();
+    if (r) {
+      onChange?.(r.data);
+    } else {
+      // A failed commit changed the batch too (INTERRUPTED with a FAILED checkpoint): show it.
+      try {
+        const fresh = await request(session, `/group/census-batches/${encodeURIComponent(batch.ref)}`);
+        onChange?.(fresh.data);
+      } catch {
+        /* the error is already shown */
+      }
+    }
+  };
+  const resume = async () => {
+    const r = await action.run(
+      () => request(session, `/group/census-batches/${encodeURIComponent(batch.ref)}/resume`, { method: "POST" }),
+      null,
+    );
+    if (r) notify?.(`Batch ${batch.ref} resumed and committed: ${r.data.acceptedRows} accepted, ${r.data.rejectedRows} rejected`, "success");
+    after(r);
+  };
+  const runDrill = async () => {
+    const q = new URLSearchParams({ blockRows: drill.blockRows, drillFailAtLine: drill.line });
+    const r = await action.run(
+      () => request(session, `/group/census-batches/${encodeURIComponent(batch.ref)}/commit?${q}`, { method: "POST" }),
+      null,
+    );
+    setDrill(null);
+    after(r);
+  };
+  const lines = batch.rows.map((r) => r.lineNo);
+  return (
+    <section className="ga-drawer-section">
+      <h3>Execution checkpoints</h3>
+      <p className="subtitle">
+        Each block of a PARTIAL commit is committed with a checkpoint. If a block fails, the blocks before it stay applied and
+        the batch resumes from the line after the last checkpoint.
+      </p>
+      <ErrorNote error={checkpoints.error || action.error} />
+      <DataTable
+        rows={checkpoints.data || []}
+        loading={checkpoints.loading}
+        rowKey={(c, i) => `${c.phase}-${i}`}
+        empty="No checkpoints yet"
+        columns={[
+          { key: "phase", label: "Phase", render: (c) => <Badge tone={PHASE_TONES[c.phase]}>{label(c.phase)}</Badge> },
+          { key: "lastLine", label: "Up to line", align: "right" },
+          { key: "note", label: "Note" },
+          { key: "recordedAt", label: "Recorded", render: (c) => when(c.recordedAt) },
+        ]}
+      />
+      {canProcess && interrupted && (
+        <p>
+          <Button icon={Check} busy={action.busy} onClick={resume}>
+            Resume from the last checkpoint
+          </Button>
+        </p>
+      )}
+      {canProcess && batch.status === "VALIDATED" && batch.mode === "PARTIAL" && lines.length > 1 && !drill && (
+        <p>
+          <Button variant="secondary" icon={ShieldAlert} onClick={() => setDrill({ blockRows: 2, line: lines[Math.min(2, lines.length - 1)] })}>
+            Failure drill…
+          </Button>
+        </p>
+      )}
+      {drill && (
+        <FormGrid
+          onSubmit={runDrill}
+          busy={action.busy}
+          submitLabel="Commit and fail at this line"
+          extra={
+            <Button type="button" variant="secondary" onClick={() => setDrill(null)}>
+              Cancel
+            </Button>
+          }
+        >
+          <Field label="Rows per block">
+            <input className="input" type="number" min="1" max="1000" value={drill.blockRows} onChange={(e) => setDrill({ ...drill, blockRows: e.target.value })} required />
+          </Field>
+          <Field label="Fail while applying line" hint="Its whole block rolls back; earlier blocks stay committed.">
+            <select className="select" value={drill.line} onChange={(e) => setDrill({ ...drill, line: e.target.value })}>
+              {lines.map((l) => (
+                <option key={l} value={l}>
+                  Line {l}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </FormGrid>
+      )}
+    </section>
+  );
+}

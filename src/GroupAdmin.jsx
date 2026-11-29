@@ -40,6 +40,8 @@ import {
   HeldRowReview,
   STAGE_BADGE,
   SponsorAccountPanel,
+  MemberArrearsPanel,
+  CensusCheckpoints,
   downloadCensusTemplate,
 } from "./GroupBilling";
 import RenewalTab from "./GroupRenewal";
@@ -65,6 +67,13 @@ const MEMBER_TONES = {
 };
 const ROW_TONES = { VALID: "green", APPLIED: "green", INVALID: "red", REJECTED: "red", HELD: "amber" };
 const INVOICE_TONES = { ISSUED: "blue", PARTIALLY_PAID: "amber", PAID: "green" };
+// NS-GL05-001: an invoice bills one, three, six or twelve calendar months of cover.
+const BILLING_FREQUENCIES = [
+  ["MONTHLY", "Monthly (1 month)"],
+  ["QUARTERLY", "Quarterly (3 months)"],
+  ["SEMI_ANNUAL", "Half-yearly (6 months)"],
+  ["ANNUAL", "Annual (12 months)"],
+];
 
 const label = (value) =>
   String(value || "")
@@ -330,7 +339,8 @@ export default function GroupAdmin({ session, notify, profile }) {
           columns={[
             { key: "invoiceRef", label: "Invoice", render: (i) => <span className="ws-mono">{i.invoiceRef}</span> },
             { key: "schemeRef", label: "Scheme", render: (i) => `${i.schemeRef} · ${i.schemeName}` },
-            { key: "period", label: "Period" },
+            { key: "period", label: "Period", render: (i) => (i.months > 1 ? `${i.period} (+${i.months - 1} mo)` : i.period) },
+            { key: "months", label: "Months", align: "right", render: (i) => i.months ?? 1 },
             { key: "policyYear", label: "Year", align: "right", render: (i) => i.policyYear ?? "—" },
             { key: "outstanding", label: "Outstanding", align: "right", render: (i) => <strong className="ga-bad">{pula(i.outstanding)}</strong> },
             { key: "disputedAmount", label: "Disputed", align: "right", render: (i) => (Number(i.disputedAmount) > 0 ? pula(i.disputedAmount) : "—") },
@@ -408,9 +418,13 @@ function NewSchemeForm({ session, notify, onCancel, onCreated }) {
         <Field label="Renewal date">
           <input className="input" type="date" value={form.renewalDate} onChange={set("renewalDate")} required />
         </Field>
-        <Field label="Billing frequency" hint="Monthly billing in arrears of the period start.">
+        <Field label="Billing frequency" hint="Each invoice bills this many months of cover from the period it is issued for.">
           <select className="select" value={form.billingFrequency} onChange={set("billingFrequency")}>
-            <option value="MONTHLY">Monthly</option>
+            {BILLING_FREQUENCIES.map(([value, text]) => (
+              <option key={value} value={value}>
+                {text}
+              </option>
+            ))}
           </select>
         </Field>
       </FormGrid>
@@ -1225,6 +1239,29 @@ function UnderwritingPanel({ session, notify, member, onClose, onDone }) {
         <div><small>Authority limit</small><strong>{f ? pula(f.authorityLimit) : "—"}</strong></div>
         <div><small>Scheme rules</small><strong>{f ? `${f.partialCoverAllowed ? "Partial cover allowed" : "No partial cover"} · not at work: ${f.aawRule === "DEFER" ? "defer" : "refer"}` : "—"}</strong></div>
       </div>
+      {f?.exposure && (
+        <section className="ga-drawer-section">
+          <h3>Aggregate exposure of this life</h3>
+          <p className="subtitle">
+            {f.exposure.identified
+              ? `The same life is matched by ${f.exposure.matchedOn}. Free cover is the category limit less ${pula(f.exposure.deathExposureElsewhere)} held on other schemes and individual policies; the authority check uses the whole aggregate.`
+              : "Not resolved to a party (no national id matched one customer), so no exposure elsewhere can be proven. Names and dates of birth are never used to match."}
+          </p>
+          <DataTable
+            rows={f.exposure.items}
+            rowKey={(i, n) => `${i.source}-${i.ref}-${i.benefit}-${n}`}
+            empty="No exposure"
+            searchFrom={30}
+            columns={[
+              { key: "source", label: "Where", render: (i) => label(i.source) },
+              { key: "ref", label: "Record", render: (i) => <span className="ws-mono">{i.ref}</span> },
+              { key: "benefit", label: "Benefit", render: (i) => label(i.benefit) },
+              { key: "acceptedCover", label: "In force", align: "right", render: (i) => pula(i.acceptedCover) },
+              { key: "pendingCover", label: "Pending", align: "right", render: (i) => pula(i.pendingCover) },
+            ]}
+          />
+        </section>
+      )}
       {(benefitCover.data || []).length > 0 && (
         <p className="ws-hint">
           Cover by benefit:{" "}
@@ -1565,6 +1602,11 @@ function CensusTab({ session, notify, profile, detail, loading, reload }) {
       setBatch(r.data);
       notify?.(`Batch ${r.data.ref} committed: ${r.data.acceptedRows} accepted, ${r.data.rejectedRows} rejected`);
       reload();
+    } else {
+      // NS-GL04-006: a failed PARTIAL commit keeps the blocks before the failure; show the interrupted batch.
+      request(session, `/group/census-batches/${batch.ref}`)
+        .then((fresh) => setBatch(fresh.data))
+        .catch(() => {});
     }
   };
 
@@ -1677,6 +1719,8 @@ function CensusTab({ session, notify, profile, detail, loading, reload }) {
               ? undefined
               : batch.status === "COMMITTED"
                 ? `Committed ${when(batch.committedAt)} by ${batch.committedBy}`
+                : ["INTERRUPTED", "APPLYING"].includes(batch.status)
+                ? "Commit interrupted: the blocks up to the last checkpoint are applied; resume to continue."
                 : "Validation preview — nothing has been applied yet."
           }
           onClose={() => {
@@ -1747,6 +1791,17 @@ function CensusTab({ session, notify, profile, detail, loading, reload }) {
                   <strong className="ws-mono" title={batch.fileHash}>{batch.fileHash.slice(0, 16)}…</strong>
                 </div>
               </div>
+              <CensusCheckpoints
+                key={`${batch.ref}-${batch.status}`}
+                session={session}
+                notify={notify}
+                batch={batch}
+                canProcess={canProcess}
+                onChange={(next) => {
+                  setBatch(next);
+                  reload();
+                }}
+              />
               {recon && (
                 <section className="ga-drawer-section">
                   <h3>Reconciliation</h3>
@@ -1893,12 +1948,21 @@ function BillingTab({ session, notify, profile, detail, loading, reload }) {
     }
   };
 
+  const months = { QUARTERLY: 3, SEMI_ANNUAL: 6, ANNUAL: 12 }[scheme.billingFrequency] || 1;
   return (
     <>
+      <BillingFrequencyPanel session={session} notify={notify} profile={profile} scheme={scheme} reload={reload} />
       {bill && (
-        <Panel title="Issue invoice" subtitle="One invoice per month. Members joining or leaving mid-month are pro-rated by days covered.">
+        <Panel
+          title="Issue invoice"
+          subtitle={
+            months === 1
+              ? "One invoice per month. Members joining or leaving mid-month are pro-rated by days covered."
+              : `${label(scheme.billingFrequency)} billing: one invoice covers ${months} calendar months from the first month, each month charged in full and part months pro-rated by days covered.`
+          }
+        >
           <FormGrid onSubmit={generate} busy={issue.busy} error={issue.error} submitLabel="Generate invoice">
-            <Field label="Billing month">
+            <Field label={months === 1 ? "Billing month" : "First month of the period"}>
               <input className="input" type="month" value={period} onChange={(e) => setPeriod(e.target.value)} required />
             </Field>
           </FormGrid>
@@ -1917,7 +1981,8 @@ function BillingTab({ session, notify, profile, detail, loading, reload }) {
             { key: "ref", label: "Invoice", render: (i) => (
               <span className={"ws-mono" + (i.ref === selected ? " ga-current" : "")}>{i.ref}</span>
             ) },
-            { key: "period", label: "Period" },
+            { key: "period", label: "Period", render: (i) => (i.months > 1 ? `${i.period} (+${i.months - 1} mo)` : i.period) },
+            { key: "months", label: "Months", align: "right", render: (i) => i.months ?? 1 },
             { key: "policyYear", label: "Year", align: "right", render: (i) => i.policyYear ?? "—" },
             { key: "memberCount", label: "Members", align: "right" },
             { key: "amount", label: "Amount", align: "right", render: (i) => pula(i.amount) },
@@ -1930,6 +1995,7 @@ function BillingTab({ session, notify, profile, detail, loading, reload }) {
         />
       </Panel>
       <SponsorAccountPanel session={session} notify={notify} profile={profile} scheme={scheme} onChange={reload} />
+      <MemberArrearsPanel session={session} notify={notify} profile={profile} scheme={scheme} onChange={reload} />
       {invoice && (
         <InvoiceDetail
           key={invoice.ref}
@@ -1942,6 +2008,81 @@ function BillingTab({ session, notify, profile, detail, loading, reload }) {
         />
       )}
     </>
+  );
+}
+
+/** NS-GL05-001: how often the scheme is billed; a change applies from the next invoice, with a reason. */
+function BillingFrequencyPanel({ session, notify, profile, scheme, reload }) {
+  const manage = can(profile, "MANAGE_SCHEME") && scheme.status !== "CLOSED";
+  const [form, setForm] = useState({ billingFrequency: scheme.billingFrequency || "MONTHLY", reason: "" });
+  const action = useAction(inlineErrors(notify));
+  const save = async () => {
+    const r = await action.run(
+      () => request(session, `/group/schemes/${scheme.ref}/billing-frequency`, { method: "PUT", body: form }),
+      `Billing frequency is ${label(form.billingFrequency)} from the next invoice`,
+    );
+    if (r) {
+      setForm((f) => ({ ...f, reason: "" }));
+      reload();
+    }
+  };
+  return (
+    <Panel
+      title="Billing frequency"
+      subtitle={`Billed ${label(scheme.billingFrequency || "MONTHLY").toLowerCase()}: each invoice bills ${({ QUARTERLY: 3, SEMI_ANNUAL: 6, ANNUAL: 12 }[scheme.billingFrequency] || 1)} month(s) of cover. Invoices already issued keep their months.`}
+    >
+      {manage ? (
+        <FormGrid onSubmit={save} busy={action.busy} error={action.error} submitLabel="Change frequency">
+          <Field label="Frequency">
+            <select className="select" value={form.billingFrequency} onChange={(e) => setForm({ ...form, billingFrequency: e.target.value })}>
+              {BILLING_FREQUENCIES.map(([value, text]) => (
+                <option key={value} value={value}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Reason" hint="Recorded in the audit evidence.">
+            <input className="input" maxLength={300} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} required />
+          </Field>
+        </FormGrid>
+      ) : (
+        <p className="ga-muted">{BILLING_FREQUENCIES.find(([v]) => v === scheme.billingFrequency)?.[1] || "Monthly"}</p>
+      )}
+    </Panel>
+  );
+}
+
+/** NS-GL05-001: each member line's premium split by benefit, with the weight it was apportioned on. */
+function BenefitBreakdownSection({ invoice }) {
+  const rows = invoice.lines.flatMap((l) =>
+    (l.benefits || []).map((b, i) => ({ ...b, key: `${l.lineId}-${i}`, memberKey: l.memberKey, memberName: l.memberName })),
+  );
+  if (!rows.length) return null;
+  return (
+    <section className="ga-drawer-section">
+      <h3>Benefit breakdown</h3>
+      <p className="subtitle">Each member's premium split between the benefits of their category; the shares add up to the line.</p>
+      <DataTable
+        rows={rows}
+        rowKey={(r) => r.key}
+        empty="No breakdown"
+        searchPlaceholder="Search member or benefit…"
+        columns={[
+          { key: "memberName", label: "Member", render: (r) => (
+            <div className="ga-person">
+              <strong>{r.memberName}</strong>
+              <span className="ws-mono">{r.memberKey}</span>
+            </div>
+          ) },
+          { key: "benefitType", label: "Benefit", render: (r) => label(r.benefitType) },
+          { key: "sumAssured", label: "Sum assured", align: "right", render: (r) => pula(r.sumAssured) },
+          { key: "sharePercent", label: "Share", align: "right", render: (r) => `${number(r.sharePercent, 2)}%` },
+          { key: "premium", label: "Premium", align: "right", render: (r) => pula(r.premium) },
+          { key: "basis", label: "Weighted on", render: (r) => <span className="ga-muted">{r.basis}</span> },
+        ]}
+      />
+    </section>
   );
 }
 
@@ -1986,7 +2127,7 @@ function InvoiceDetail({ session, notify, bill, invoice, reload, onClose }) {
     <Drawer
       size="lg"
       title={`Invoice ${invoice.ref} · ${invoice.period}`}
-      description={`${day(invoice.periodStart)} – ${day(invoice.periodEnd)} · ${invoice.prorationBasis === "MID_MONTH" ? "a whole month for cover in force on the 15th" : "premium = accepted cover ÷ 1 000 × rate × days covered ÷ days in month"} on each day's cover period and category rate (demo basis)`}
+      description={`${day(invoice.periodStart)} – ${day(invoice.periodEnd)} · ${invoice.months > 1 ? `${invoice.months} months (${label(invoice.billingFrequency)}) · ` : ""}${invoice.prorationBasis === "MID_MONTH" ? "a whole month for each month's cover in force on its 15th" : "premium = accepted cover ÷ 1 000 × monthly rate × days covered ÷ days in that month, for each month"} on each day's cover period and category rate (demo basis)`}
       onClose={onClose}
     >
       <section className="ga-drawer-section">
@@ -2012,6 +2153,7 @@ function InvoiceDetail({ session, notify, bill, invoice, reload, onClose }) {
                 {l.daysCovered}/{l.daysInPeriod}
               </span>
             ) },
+            { key: "benefitCode", label: "Benefits", render: (l) => <span className="ws-mono">{l.benefitCode || "—"}</span> },
             { key: "premium", label: "Premium", align: "right", render: (l) => pula(l.premium) },
             { key: "dispute", label: "Sponsor dispute", render: (l) =>
               l.disputeStatus === "OPEN" ? (
@@ -2056,6 +2198,7 @@ function InvoiceDetail({ session, notify, bill, invoice, reload, onClose }) {
           </FormGrid>
         )}
       </section>
+      <BenefitBreakdownSection invoice={invoice} />
       <AdjustmentsSection invoice={invoice} />
       <section className="ga-drawer-section">
         <h3>Sponsor receipts</h3>
@@ -2130,8 +2273,11 @@ function ClaimsTab({ session, notify, profile, detail }) {
   const claims = useResource(session, `/group/schemes/${encodeURIComponent(scheme.ref)}/claims`, []);
   const [form, setForm] = useState(null);
   const [deciding, setDeciding] = useState(null);
+  const [schedule, setSchedule] = useState(null); // an income claim whose instalments are shown
   const action = useAction(inlineErrors(notify));
   const me = session?.username;
+  // PACK-CI: the condition catalogue of the condition-set version in force.
+  const conditions = useResource(session, form?.benefitType === "CRITICAL_ILLNESS" ? "/group/ci-conditions" : null, null);
   const keys = [...new Set(detail.members.map((m) => m.memberKey))].sort();
 
   const open = (next) => {
@@ -2167,7 +2313,14 @@ function ClaimsTab({ session, notify, profile, detail }) {
       ];
     }
     if (c.status === "APPROVED") return can(profile, "SETTLE_CLAIM") ? [["PAY", "Record payment"]] : [];
-    if (c.status === "IN_PAYMENT") return can(profile, "ASSESS_CLAIM") ? [["REVIEW", "Review"], ["CEASE", "Cease"]] : [];
+    if (c.status === "IN_PAYMENT") {
+      return [
+        ...(can(profile, "SETTLE_CLAIM") && c.benefitType === "INCOME_PROTECTION" ? [["PAY_INSTALMENTS", "Pay due instalments"]] : []),
+        ...(can(profile, "ASSESS_CLAIM") ? [["REVIEW", "Review"], ["CEASE", "Cease"]] : []),
+      ];
+    }
+    const recovery = Number(c.detail?.recoveryAmount || 0) - Number(c.detail?.recoveredAmount || 0);
+    if (c.status === "CEASED" && recovery > 0) return can(profile, "SETTLE_CLAIM") ? [["RECOVER", "Record recovery"]] : [];
     if (c.status === "PAID" && Number(c.acceleratedAmount) > 0 && !c.reinstatedOn) return can(profile, "ASSESS_CLAIM") ? [["REINSTATE", "Reinstate cover"]] : [];
     return [];
   };
@@ -2217,19 +2370,35 @@ function ClaimsTab({ session, notify, profile, detail }) {
               c.cessationDate && `ceases ${day(c.cessationDate)}`,
               c.acceleratedAmount != null && `life cover reduced ${pula(c.acceleratedAmount)}`,
               c.reinstatedOn && `reinstated ${day(c.reinstatedOn)}`,
+              c.detail?.conditionCode && `${c.detail.conditionCode} (${c.detail.conditionSetVersion})`,
+              c.detail?.earningsDefinition && `${label(c.detail.earningsDefinition)} earnings ${pula(c.detail.preDisabilityEarnings)}`,
+              c.detail?.partialFactor != null && Number(c.detail.partialFactor) < 1 && `partial income ×${Number(c.detail.partialFactor).toFixed(3)}`,
+              c.detail?.rehabStatus && `rehabilitation ${label(c.detail.rehabStatus).toLowerCase()}`,
+              c.detail?.instalmentsScheduled > 0 && `${c.detail.instalmentsPaid}/${c.detail.instalmentsScheduled} instalments paid (${pula(c.detail.paidToDate)})`,
+              Number(c.detail?.held) > 0 && `${c.detail.held} held`,
+              c.detail?.recoveryAmount != null && `recover ${pula(c.detail.recoveryAmount)} (recovered ${pula(c.detail.recoveredAmount)})`,
+              c.detail?.supportAmount != null && `funeral support ${pula(c.detail.supportAmount)} to ${label(c.detail.supportPayee).toLowerCase()}`,
+              c.detail?.evidenceReceived && `evidence: ${c.detail.evidenceReceived}`,
+              c.detail?.coverContinuity && "cover continued during disability",
             ].filter(Boolean).join(" · ") || "—" },
             {
               key: "actions",
               label: "",
               render: (c) => {
                 const acts = actionsFor(c);
+                const scheduleButton = c.benefitType === "INCOME_PROTECTION" && c.detail?.instalmentsScheduled > 0 && (
+                  <Button variant="secondary" onClick={() => setSchedule(c)}>
+                    Schedule
+                  </Button>
+                );
                 if (!acts.length) {
-                  return c.status === "NOTIFIED" && c.notifiedBy === me ? <span className="ga-muted">Needs another approver</span> : null;
+                  return c.status === "NOTIFIED" && c.notifiedBy === me ? <span className="ga-muted">Needs another approver</span> : scheduleButton || null;
                 }
                 return (
                   <div className="ws-row-actions">
+                    {scheduleButton}
                     {acts.map(([act, text]) => (
-                      <Button key={act} variant="secondary" onClick={() => { action.setError(""); setDeciding({ ref: c.ref, action: act, note: "", amount: "", paymentReference: "", nextReviewDate: "", claim: c }); }}>
+                      <Button key={act} variant="secondary" onClick={() => { action.setError(""); setDeciding({ ref: c.ref, action: act, note: "", amount: "", paymentReference: "", nextReviewDate: "", evidenceReceived: [], claim: c }); }}>
                         {text}
                       </Button>
                     ))}
@@ -2286,9 +2455,29 @@ function ClaimsTab({ session, notify, profile, detail }) {
               </>
             )}
             {form.benefitType === "CRITICAL_ILLNESS" && (
-              <Field label="Condition group" hint="Related conditions share one payment.">
-                <input className="input" value={form.conditionGroup || ""} onChange={(e) => setForm({ ...form, conditionGroup: e.target.value })} maxLength={60} required placeholder="e.g. CANCER, HEART, STROKE" />
+              <Field
+                label="Condition"
+                hint={`From the condition catalogue ${conditions.data?.version || ""}; it must be in the member's condition set. Related conditions share one payment.`}
+              >
+                <select className="select" value={form.conditionCode || ""} onChange={(e) => setForm({ ...form, conditionCode: e.target.value })} required>
+                  <option value="">Choose a condition…</option>
+                  {(conditions.data?.conditions || []).map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.name} · {label(c.relatedGroup)} · {label(c.minSet)}+{Number(c.payoutPercent) < 100 ? ` · pays ${Number(c.payoutPercent)}%` : ""}
+                    </option>
+                  ))}
+                </select>
               </Field>
+            )}
+            {form.benefitType === "INCOME_PROTECTION" && (
+              <>
+                <Field label={"Earnings before disability, a year (" + CURRENCY + ")"} hint="Blank uses the salary on record; required where the scheme's earnings definition is pensionable or total earnings.">
+                  <input className="input" type="number" min="0.01" step="0.01" value={form.earnings || ""} onChange={(e) => setForm({ ...form, earnings: e.target.value || undefined })} />
+                </Field>
+                <Field label={"Earnings now, a year (" + CURRENCY + ")"} hint="Partially back at work: the benefit is reduced in proportion to the income still lost.">
+                  <input className="input" type="number" min="0" step="0.01" value={form.currentEarnings || ""} onChange={(e) => setForm({ ...form, currentEarnings: e.target.value || undefined })} />
+                </Field>
+              </>
             )}
             {form.benefitType === "LUMP_SUM_DISABILITY" && (
               <Field label="Partial disability" hint="Limited duties: the partial percentage of the benefit, reducing what remains.">
@@ -2330,9 +2519,63 @@ function ClaimsTab({ session, notify, profile, detail }) {
                 <input className="input" type="number" min="0.01" step="0.01" value={deciding.amount} onChange={(e) => setDeciding({ ...deciding, amount: e.target.value })} />
               </Field>
             )}
-            {deciding.action === "PAY" && (
-              <Field label="Payment reference">
-                <input className="input" maxLength={80} value={deciding.paymentReference} onChange={(e) => setDeciding({ ...deciding, paymentReference: e.target.value })} required />
+            {deciding.action === "APPROVE" && deciding.claim.benefitType === "GLA" && (deciding.claim.detail?.requiredEvidence || []).length > 0 && (
+              <Field label="Death evidence received" full hint="Every item the scheme requires must be confirmed before approval.">
+                <div>
+                  {deciding.claim.detail.requiredEvidence.map((item) => (
+                    <label key={item} className="ga-check">
+                      <input
+                        type="checkbox"
+                        checked={deciding.evidenceReceived.includes(item)}
+                        onChange={(e) =>
+                          setDeciding({
+                            ...deciding,
+                            evidenceReceived: e.target.checked
+                              ? [...deciding.evidenceReceived, item]
+                              : deciding.evidenceReceived.filter((x) => x !== item),
+                          })
+                        }
+                      />{" "}
+                      {item}
+                    </label>
+                  ))}
+                </div>
+              </Field>
+            )}
+            {deciding.action === "APPROVE" && deciding.claim.benefitType === "INCOME_PROTECTION" && (
+              <Field label="Rehabilitation programme" full hint="Optional. Each review then records whether it is kept; not keeping it holds or ends the payments.">
+                <textarea className="textarea" rows={2} maxLength={500} value={deciding.rehabilitationPlan || ""} onChange={(e) => setDeciding({ ...deciding, rehabilitationPlan: e.target.value || undefined })} />
+              </Field>
+            )}
+            {deciding.action === "REVIEW" && deciding.claim.benefitType === "INCOME_PROTECTION" && (
+              <>
+                {deciding.claim.detail?.rehabPlan && (
+                  <Field label="Rehabilitation programme kept?" hint={deciding.claim.detail.rehabPlan}>
+                    <select className="select" value={deciding.rehabCompliant === undefined ? "" : String(deciding.rehabCompliant)} onChange={(e) => setDeciding({ ...deciding, rehabCompliant: e.target.value === "" ? undefined : e.target.value === "true" })} required>
+                      <option value="">Choose…</option>
+                      <option value="true">Yes, kept</option>
+                      <option value="false">No, not kept</option>
+                    </select>
+                  </Field>
+                )}
+                <Field label={"Earnings now, a year (" + CURRENCY + ")"} hint="Only if they changed: unpaid instalments are re-priced on the new partial-income share.">
+                  <input className="input" type="number" min="0" step="0.01" value={deciding.currentEarnings ?? ""} onChange={(e) => setDeciding({ ...deciding, currentEarnings: e.target.value === "" ? undefined : e.target.value })} />
+                </Field>
+              </>
+            )}
+            {deciding.action === "CEASE" && (
+              <Field label="Benefit stops from" hint="Blank for today. Instalments paid for later days become a recovery.">
+                <input className="input" type="date" max={today()} value={deciding.ceasedFrom || ""} onChange={(e) => setDeciding({ ...deciding, ceasedFrom: e.target.value || undefined })} />
+              </Field>
+            )}
+            {deciding.action === "RECOVER" && (
+              <Field label={"Amount recovered (" + CURRENCY + ")"} hint={`Outstanding ${pula(Number(deciding.claim.detail?.recoveryAmount || 0) - Number(deciding.claim.detail?.recoveredAmount || 0))}`}>
+                <input className="input" type="number" min="0.01" step="0.01" value={deciding.amount} onChange={(e) => setDeciding({ ...deciding, amount: e.target.value })} required />
+              </Field>
+            )}
+            {["PAY", "PAY_INSTALMENTS", "RECOVER"].includes(deciding.action) && (
+              <Field label={deciding.action === "RECOVER" ? "Receipt reference" : deciding.action === "PAY_INSTALMENTS" ? "Payment run reference" : "Payment reference"}>
+                <input className="input" maxLength={60} value={deciding.paymentReference} onChange={(e) => setDeciding({ ...deciding, paymentReference: e.target.value })} required />
               </Field>
             )}
             {(deciding.action === "REVIEW" || (deciding.action === "APPROVE" && deciding.claim.benefitType === "INCOME_PROTECTION")) && (
@@ -2353,7 +2596,43 @@ function ClaimsTab({ session, notify, profile, detail }) {
           </FormGrid>
         </Drawer>
       )}
+      {schedule && <InstalmentSchedule session={session} claim={schedule} onClose={() => setSchedule(null)} />}
     </>
+  );
+}
+
+const INSTALMENT_TONES = { DUE: "blue", HELD: "amber", PAID: "green", CANCELLED: "gray" };
+
+/** PACK-IP: an income benefit's monthly instalments with escalation and partial-income factors. */
+function InstalmentSchedule({ session, claim, onClose }) {
+  const plan = useResource(session, `/group/claims/${encodeURIComponent(claim.ref)}/instalments`, []);
+  const d = claim.detail || {};
+  return (
+    <Drawer
+      size="lg"
+      title={`Instalments · ${claim.ref}`}
+      description={`${claim.member} · base ${pula(d.baseMonthlyBenefit)} a month on ${label(d.earningsDefinition || "BASIC").toLowerCase()} earnings · escalates ${Number(claim.escalationPercent || 0)}% a year · scheduled to the next review${claim.nextReviewDate ? ` (${day(claim.nextReviewDate)})` : ""}${claim.cessationDate ? ` · ceases ${day(claim.cessationDate)}` : ""}`}
+      onClose={onClose}
+    >
+      <ErrorNote error={plan.error} />
+      <DataTable
+        rows={plan.data || []}
+        loading={plan.loading}
+        rowKey={(i) => i.instalmentNo}
+        empty="No instalments scheduled"
+        searchFrom={40}
+        columns={[
+          { key: "instalmentNo", label: "#", align: "right" },
+          { key: "period", label: "Month", render: (i) => `${day(i.periodFrom)} – ${day(i.periodTo)}` },
+          { key: "dueDate", label: "Due", render: (i) => day(i.dueDate) },
+          { key: "escalationFactor", label: "Escalation", align: "right", render: (i) => `×${Number(i.escalationFactor).toFixed(4)}` },
+          { key: "partialFactor", label: "Partial", align: "right", render: (i) => `×${Number(i.partialFactor).toFixed(4)}` },
+          { key: "amount", label: "Amount", align: "right", render: (i) => pula(i.amount) },
+          { key: "status", label: "Status", render: (i) => <Badge tone={INSTALMENT_TONES[i.status]}>{label(i.status)}</Badge> },
+          { key: "paymentReference", label: "Paid", render: (i) => (i.paymentReference ? `${i.paymentReference} · ${when(i.paidAt)}` : i.note || "—") },
+        ]}
+      />
+    </Drawer>
   );
 }
 
