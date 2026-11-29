@@ -20,6 +20,7 @@ import {
   when,
 } from "./ui/workspace";
 import { CURRENCY } from "./data";
+import { LenderFiles, LenderKeys } from "./LenderInterface";
 
 // IL05 individual credit life: loans registered for a lender, each with its own credit life policy. Cover needs both
 // the disbursement and the first premium; balances come from the lender; claims and early settlements close the loan.
@@ -92,6 +93,7 @@ export default function CreditLife({ session, notify, profile }) {
         tabs={[
           ["loans", "Loans"],
           ["queue", "Lender submissions"],
+          ["files", "Lender files"],
           ["notices", "Refused settlements"],
           ["lenders", "Lenders"],
           ["refunds", "Refunds"],
@@ -101,6 +103,7 @@ export default function CreditLife({ session, notify, profile }) {
       {tab === "loans" && <Loans session={session} notify={notify} profile={profile} resource={loans} onOpen={setOpen} onChange={reload} />}
       {tab === "queue" && <SubmissionsQueue loans={loans} onOpen={setOpen} />}
       {tab === "notices" && <SettlementNotices session={session} />}
+      {tab === "files" && <LenderInterfaceTab session={session} notify={notify} profile={profile} />}
       {tab === "lenders" && <Lenders session={session} notify={notify} profile={profile} onChange={reload} />}
       {tab === "refunds" && <Refunds session={session} notify={notify} profile={profile} onChange={reload} />}
       {tab === "rule" && <Rule session={session} notify={notify} profile={profile} />}
@@ -117,6 +120,19 @@ export default function CreditLife({ session, notify, profile }) {
           }}
         />
       )}
+    </>
+  );
+}
+
+// NS-IL05-004: files lenders sent through the lender API or the portal, and each lender's API keys.
+function LenderInterfaceTab({ session, notify, profile }) {
+  const lenders = useResource(session, "/credit/lenders", []);
+  return (
+    <>
+      <LenderFiles session={session} />
+      {(lenders.data || []).map((l) => (
+        <LenderKeys key={l.ref} session={session} notify={notify} profile={profile} lenderRef={l.ref} />
+      ))}
     </>
   );
 }

@@ -20,6 +20,7 @@ import {
   when,
 } from "./ui/workspace";
 import { CURRENCY } from "./data";
+import { CaseExtras, LinesEditor, OverrideQueue, ProductAuthorities, decisionBody } from "./UnderwritingExtras";
 
 // IL02 individual underwriting: every submitted application has a case. The rules accept a case inside every limit;
 // the rest are referred here for evidence and a decision within the underwriter's authority.
@@ -121,11 +122,13 @@ export default function Underwriting({ session, notify, profile }) {
         }}
         tabs={[
           ["queue", "Cases"],
+          ["overrides", "Overrides"],
           ["rules", "Rules"],
           ["authority", "Authority limits"],
         ]}
       />
       {tab === "queue" && <Queue resource={cases} onOpen={setOpen} />}
+      {tab === "overrides" && <OverrideQueue session={session} onOpen={setOpen} />}
       {tab === "rules" && <Rules session={session} notify={notify} profile={profile} />}
       {tab === "authority" && <Authorities session={session} notify={notify} profile={profile} />}
       {open && (
@@ -273,16 +276,11 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
       return post("/evidence/" + form.id + "/resolve", { status: form.status, note: form.note }, "Evidence recorded");
     }
     if (form.kind === "decision") {
+      // NS-IL02-003/004: per-life lines and offer conditions; above authority it is asked for as an override.
       return post(
-        "/decision",
-        {
-          decision: form.decision,
-          loadingPercent: form.loadingPercent,
-          exclusion: form.exclusion,
-          postponeUntil: form.postponeUntil,
-          reason: form.reason,
-        },
-        "Decision recorded",
+        form.override ? "/override-request" : "/decision",
+        decisionBody(form),
+        form.override ? "Override asked for: a senior underwriter decides it" : "Decision recorded",
       );
     }
     if (form.kind === "offer") {
@@ -496,6 +494,8 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
             </Panel>
           )}
 
+          <CaseExtras session={session} notify={notify} profile={profile} d={d} onData={detail.setData} />
+
           <Panel
             title="Evidence"
             subtitle="Documents and checks asked of each life. Clinical evidence is in the medical panel below."
@@ -634,16 +634,19 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
             {canDecide && ["REFERRED", "EVIDENCE_PENDING", "OFFERED"].includes(c.status) && (
               <Button
                 icon={Pencil}
-                disabled={!c.withinMyAuthority}
-                title={c.withinMyAuthority ? undefined : "Above your underwriting authority"}
+                title={c.withinMyAuthority ? undefined : "Above your underwriting authority: ask for an override"}
                 onClick={() =>
                   setForm({
                     kind: "decision",
-                    decision: allowedDecisions[0]?.[0] || "ACCEPT_STANDARD",
+                    decision: (c.withinMyAuthority ? allowedDecisions[0]?.[0] : null) || "ACCEPT_STANDARD",
                     loadingPercent: "",
                     exclusion: "",
                     postponeUntil: inDays(90),
                     reason: "",
+                    lines: [],
+                    conditions: [],
+                    override: !c.withinMyAuthority,
+                    overrideReason: "",
                   })
                 }
               >
@@ -654,7 +657,7 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
           {canDecide && !c.withinMyAuthority && open && c.status !== "ACCEPTED" && (
             <p className="ws-hint">
               The total cover with this application ({pula(c.aggregateExposure)}) is above your authority of{" "}
-              {pula(c.myAuthority)}. A senior underwriter must decide this case.
+              {pula(c.myAuthority)}. A senior underwriter must decide this case, or approve your decision as an override.
             </p>
           )}
         </>
@@ -748,7 +751,7 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
               <>
                 <Field label="Decision" full>
                   <select value={form.decision} onChange={(e) => setForm({ ...form, decision: e.target.value })}>
-                    {allowedDecisions.map(([key, label]) => (
+                    {(form.override ? Object.entries(DECISION) : allowedDecisions).map(([key, label]) => (
                       <option key={key} value={key}>
                         {label}
                       </option>
@@ -803,6 +806,7 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
                     required
                   />
                 </Field>
+                <LinesEditor d={d} form={form} setForm={setForm} />
               </>
             )}
             {form.kind === "offer" && (
@@ -1249,6 +1253,7 @@ function Authorities({ session, notify, profile }) {
           </FormGrid>
         </Drawer>
       )}
+      <ProductAuthorities session={session} notify={notify} profile={profile} rows={rows.data} onData={rows.setData} />
     </>
   );
 }

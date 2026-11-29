@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Download, FileUp, Plus, Send } from "lucide-react";
 import { fetchFile, request, uploadFile } from "./api";
 import { Badge, Button, DataTable, Drawer, ErrorNote, Field, FormGrid, Heading, Panel, Stat, pula, useAction, useResource, when } from "./ui/workspace";
+import { LenderFileSubmit } from "./LenderInterface";
 
 // The agent, employer and lender portals: each login sees only the one partner it is tied to.
 
@@ -361,6 +362,7 @@ export default function PartnerPortal({ session, notify }) {
             <Stat label="Balance covered" value={pula(p.loans.filter((l) => l.status === "OPEN").reduce((s, l) => s + Number(l.balance || 0), 0))} tone="blue" />
             <Stat label="Refunds" value={p.refunds.length} />
           </div>
+          <LenderFileSubmit session={session} notify={notify} />
           <Panel title="My loans" subtitle="Cover confirmation, the balance held and any exception to clear.">
             <DataTable
               rows={p.loans}
