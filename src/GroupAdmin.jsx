@@ -11,7 +11,7 @@ import {
   Receipt,
   ShieldCheck,
 } from "lucide-react";
-import { request } from "./api";
+import { fetchFile, request } from "./api";
 import {
   Badge,
   Button,
@@ -45,6 +45,7 @@ import {
 import RenewalTab from "./GroupRenewal";
 import GroupCreditTab from "./GroupCredit";
 import { ActivationWizard, openPdf } from "./GroupLife";
+import { CURRENCY } from "./data";
 
 // Group administration (GL01-GL05): schemes and benefit categories, members as cover episodes with underwriting of
 // cover above the free-cover limit, staged census batches with an explicit commit, and monthly scheme billing.
@@ -583,6 +584,21 @@ function CategoriesTab({ session, notify, profile, detail, loading, reload }) {
   const versions = useResource(session, versionsOf ? `/group/schemes/${detail.scheme.ref}/categories/${encodeURIComponent(versionsOf)}/versions` : null, []);
   const action = useAction(inlineErrors(notify));
   const scheme = detail.scheme;
+  // NS-GL02-002: amendments wait for a second person's approval before the terms change.
+  const amendments = useResource(session, `/group/schemes/${scheme.ref}/category-amendments`, []);
+  const pending = (amendments.data || []).filter((a) => a.status === "PENDING");
+  const decide = async (a, verdict) => {
+    const note = window.prompt(verdict === "approve" ? "Approval note" : "Why is it rejected?");
+    if (!note) return;
+    const r = await action.run(
+      () => request(session, `/group/schemes/${scheme.ref}/category-amendments/${a.id}/${verdict}`, { method: "POST", body: { note } }),
+      verdict === "approve" ? `Amendment to ${a.categoryCode} applied` : `Amendment to ${a.categoryCode} rejected`,
+    );
+    if (r) {
+      amendments.reload();
+      reload();
+    }
+  };
 
   const open = (category) => {
     action.setError("");
@@ -634,11 +650,12 @@ function CategoriesTab({ session, notify, profile, detail, loading, reload }) {
     const path = `/group/schemes/${scheme.ref}/categories` + (editing ? `/${encodeURIComponent(editing)}` : "");
     const r = await action.run(
       () => request(session, path, { method: editing ? "PUT" : "POST", body }),
-      editing ? `Category ${editing} updated` : "Category added",
+      editing ? `Amendment to ${editing} sent for approval` : "Category added",
     );
     if (r) {
       setEditing(null);
       reload();
+      amendments.reload();
     }
   };
 
@@ -697,6 +714,35 @@ function CategoriesTab({ session, notify, profile, detail, loading, reload }) {
           searchPlaceholder="Search code or category name…"
         />
       </Panel>
+      {pending.length > 0 && (
+        <Panel title="Amendments waiting for approval" subtitle="A category's terms change only when someone other than the requester approves.">
+          <DataTable
+            rows={pending}
+            rowKey={(a) => a.id}
+            searchFrom={99}
+            columns={[
+              { key: "categoryCode", label: "Category", render: (a) => <span className="ws-mono">{a.categoryCode}</span> },
+              { key: "effectiveDate", label: "From" },
+              { key: "impactNotes", label: "Impact", render: (a) => <small className="ws-hint">{a.impactNotes || "—"}</small> },
+              { key: "reason", label: "Reason", render: (a) => a.reason || "—" },
+              { key: "requestedBy", label: "Asked by" },
+              {
+                key: "decide",
+                label: "",
+                render: (a) =>
+                  manage && a.requestedBy !== profile?.username ? (
+                    <div className="ws-row-actions">
+                      <Button variant="secondary" busy={action.busy} onClick={() => decide(a, "approve")}>Approve</Button>
+                      <Button variant="ghost" busy={action.busy} onClick={() => decide(a, "reject")}>Reject</Button>
+                    </div>
+                  ) : (
+                    <small className="ws-hint">Waiting for another person</small>
+                  ),
+              },
+            ]}
+          />
+        </Panel>
+      )}
       {manage && editing !== null && (
         <Drawer
           title={editing ? `Edit category ${editing}` : "New benefit category"}
@@ -737,14 +783,14 @@ function CategoriesTab({ session, notify, profile, detail, loading, reload }) {
                 <input className="input" type="number" min="0" step="0.0001" value={form.salaryMultiple} onChange={set("salaryMultiple")} required />
               </Field>
             ) : (
-              <Field label="Fixed cover (BWP)">
+              <Field label={"Fixed cover (" + CURRENCY + ")"}>
                 <input className="input" type="number" min="0" step="0.01" value={form.fixedCover} onChange={set("fixedCover")} required />
               </Field>
             )}
-            <Field label="Free cover limit (BWP)" hint="Cover above this is pending underwriting.">
+            <Field label={"Free cover limit (" + CURRENCY + ")"} hint="Cover above this is pending underwriting.">
               <input className="input" type="number" min="0" step="0.01" value={form.freeCoverLimit} onChange={set("freeCoverLimit")} required />
             </Field>
-            <Field label="Rate per mille (monthly)" hint="Monthly premium per BWP 1 000 of accepted cover.">
+            <Field label="Rate per mille (monthly)" hint={"Monthly premium per " + CURRENCY + " 1 000 of accepted cover."}>
               <input className="input" type="number" min="0" step="0.0001" value={form.ratePerMille} onChange={set("ratePerMille")} required />
             </Field>
             <Field label="Minimum entry age">
@@ -782,7 +828,7 @@ function CategoriesTab({ session, notify, profile, detail, loading, reload }) {
             <Field label="Waiting period (days)" hint="Claims (other than accidents) within this period of entry are not admitted.">
               <input className="input" type="number" min="0" max="730" value={form.waitingDays} onChange={set("waitingDays")} />
             </Field>
-            <Field label="Maximum cover (BWP)" hint="Caps the formula's cover. Blank: no cap.">
+            <Field label={"Maximum cover (" + CURRENCY + ")"} hint="Caps the formula's cover. Blank: no cap.">
               <input className="input" type="number" min="1" step="0.01" value={form.maxCover} onChange={set("maxCover")} />
             </Field>
             <Field label="Eligibility rule" full>
@@ -1076,6 +1122,8 @@ const EVIDENCE_LABEL = {
  */
 function UnderwritingPanel({ session, notify, member, onClose, onDone }) {
   const file = useResource(session, `/group/members/${member.id}/underwriting-file`, null);
+  // §09-MEMBER-COVER: each benefit's own cover state.
+  const benefitCover = useResource(session, `/group/members/${member.id}/benefit-cover`, []);
   const [decision, setDecision] = useState("ACCEPT");
   const [amount, setAmount] = useState(String(Number(member.requestedCover)));
   const [reason, setReason] = useState("");
@@ -1177,6 +1225,12 @@ function UnderwritingPanel({ session, notify, member, onClose, onDone }) {
         <div><small>Authority limit</small><strong>{f ? pula(f.authorityLimit) : "—"}</strong></div>
         <div><small>Scheme rules</small><strong>{f ? `${f.partialCoverAllowed ? "Partial cover allowed" : "No partial cover"} · not at work: ${f.aawRule === "DEFER" ? "defer" : "refer"}` : "—"}</strong></div>
       </div>
+      {(benefitCover.data || []).length > 0 && (
+        <p className="ws-hint">
+          Cover by benefit:{" "}
+          {benefitCover.data.map((b) => `${label(b.benefitType)} ${label(b.state).toLowerCase()}`).join(" · ")}
+        </p>
+      )}
 
       <div className="ga-drawer-section">
         <h3>Evidence</h3>
@@ -1269,7 +1323,7 @@ function UnderwritingPanel({ session, notify, member, onClose, onDone }) {
             </select>
           </Field>
           {decision === "ACCEPT" ? (
-            <Field label="Accepted cover (BWP)" hint={`Between ${pula(m.acceptedCover)} and ${pula(m.requestedCover)}.`}>
+            <Field label={"Accepted cover (" + CURRENCY + ")"} hint={`Between ${pula(m.acceptedCover)} and ${pula(m.requestedCover)}.`}>
               <input className="input" type="number" step="0.01" min={Number(m.acceptedCover)} max={Number(m.requestedCover)} value={amount} onChange={(e) => setAmount(e.target.value)} required />
             </Field>
           ) : (
@@ -1743,7 +1797,13 @@ function CensusTab({ session, notify, profile, detail, loading, reload }) {
                 <Button
                   variant="secondary"
                   icon={Download}
-                  onClick={() => saveTextFile(`census-results-${batch.ref}.csv`, batchResultsCsv(batch))}
+                  onClick={() =>
+                    // NS-UX-002: the server's results file (every row, its outcome and reason); the screen's copy if it fails.
+                    fetchFile(session, `/group/census-batches/${encodeURIComponent(batch.ref)}/results.csv`)
+                      .then((blob) => blob.text())
+                      .then((text) => saveTextFile(`census-${batch.ref}-results.csv`, text))
+                      .catch(() => saveTextFile(`census-results-${batch.ref}.csv`, batchResultsCsv(batch)))
+                  }
                 >
                   Download results
                 </Button>
@@ -2026,7 +2086,7 @@ function InvoiceDetail({ session, notify, bill, invoice, reload, onClose }) {
       </section>
       {bill && Number(invoice.outstanding) > 0 && (
         <FormGrid onSubmit={submit} busy={action.busy} error={action.error} submitLabel="Allocate receipt">
-          <Field label="Amount (BWP)" hint="A short payment leaves the balance outstanding.">
+          <Field label={"Amount (" + CURRENCY + ")"} hint="A short payment leaves the balance outstanding.">
             <input
               className="input"
               type="number"
@@ -2244,7 +2304,7 @@ function ClaimsTab({ session, notify, profile, detail }) {
                 <option value="yes">Yes</option>
               </select>
             </Field>
-            <Field label={form.benefitType === "INCOME_PROTECTION" ? "Monthly benefit (BWP)" : "Amount claimed (BWP)"} hint={form.benefitType === "INCOME_PROTECTION" ? "Up to the income percentage of salary; paid after the deferred period" : "Up to the benefit's limit under the terms in force on the event date"}>
+            <Field label={form.benefitType === "INCOME_PROTECTION" ? "Monthly benefit (" + CURRENCY + ")" : "Amount claimed (" + CURRENCY + ")"} hint={form.benefitType === "INCOME_PROTECTION" ? "Up to the income percentage of salary; paid after the deferred period" : "Up to the benefit's limit under the terms in force on the event date"}>
               <input className="input" type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
             </Field>
             <Field label="Note" full hint="No medical detail here: evidence stays with the claims assessor.">
@@ -2266,7 +2326,7 @@ function ClaimsTab({ session, notify, profile, detail }) {
               </Field>
             )}
             {deciding.action === "APPROVE" && (
-              <Field label="Approved amount (BWP)" hint={`Leave blank to approve the ${pula(deciding.claim.claimedAmount)} claimed`}>
+              <Field label={"Approved amount (" + CURRENCY + ")"} hint={`Leave blank to approve the ${pula(deciding.claim.claimedAmount)} claimed`}>
                 <input className="input" type="number" min="0.01" step="0.01" value={deciding.amount} onChange={(e) => setDeciding({ ...deciding, amount: e.target.value })} />
               </Field>
             )}

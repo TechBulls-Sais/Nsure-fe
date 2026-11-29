@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { request, uploadFile } from "./api";
-import { money } from "./data";
+import { money, CURRENCY } from "./data";
 import "./customer-policies.css";
 import CoveredLives, { LifeCoverList, completeLives, livesBody, useLifeQuote } from "./CoveredLives";
 import {
@@ -129,7 +129,7 @@ function IdentityEvidence({ session, customer, notify, onChanged }) {
                 {d.state && d.state !== "CURRENT" && d.note && <small>{d.note}</small>}
               </div>
               <span className="customer-request-status">
-                {d.state === "QUARANTINED" ? "Being checked" : d.state === "REJECTED" ? "Not accepted" : "Received"}
+                {d.state === "QUARANTINED" ? "Being checked" : d.state === "REJECTED" ? "Not accepted" : d.state === "SUPERSEDED" ? "Replaced by a newer copy" : "Received"}
               </span>
             </li>
           ))}
@@ -184,6 +184,27 @@ export default function CustomerPortal({
   const paymentRoute = route.startsWith("buy/");
   const [scrolled, setScrolled] = useState(false);
   const [activeSection, setActiveSection] = useState("policies");
+  // NS-SH09B-003 / NS-UX-005: a message's link (?open=POL-…, CLM-…, APP-…, SR-…) opens that record once it is on
+  // screen. Only the customer's own records are rendered, so another reference simply finds nothing.
+  const [linked, setLinked] = useState(() => {
+    try {
+      const ref = new URLSearchParams(window.location.search).get("open");
+      return ref && /^(POL|CLM|APP|SR|CMP)-[A-Z0-9-]+$/.test(ref) ? ref : null;
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    if (!linked) return undefined;
+    const timer = setTimeout(() => {
+      const element = document.getElementById("record-" + linked);
+      if (!element) return;
+      element.classList.add("is-linked");
+      element.scrollIntoView({ behavior: "smooth", block: "center" });
+      setLinked(null);
+    }, 300);
+    return () => clearTimeout(timer);
+  });
   const [need, setNeed] = useState("all");
   const [choice, setChoice] = useState(null);
   const [tierChoice, setTierChoice] = useState("");
@@ -213,14 +234,24 @@ export default function CustomerPortal({
   const [answers, setAnswers] = useState({});
   const [occupation, setOccupation] = useState("");
   const [appDeclared, setAppDeclared] = useState(false);
+  const [draftRef, setDraftRef] = useState(null);
+  const [resume, setResume] = useState(null);
   const [terms, setTerms] = useState([]);
   const [termYears, setTermYears] = useState("");
   const applications = shop?.applications || [];
+  const drafts = shop?.drafts || [];
   const offers = shop?.offers || {};
   useEffect(() => {
     let live = true;
-    setAnswers({});
-    setAppDeclared(false);
+    // Continue fills the saved term before this runs. A fresh product still starts on the longest term.
+    const keeping = Boolean(resume);
+    if (resume) {
+      setResume(null);
+    } else {
+      setAnswers({});
+      setAppDeclared(false);
+      setDraftRef(null);
+    }
     if (!choice) {
       setQuestions([]);
       return undefined;
@@ -232,7 +263,9 @@ export default function CustomerPortal({
       .then((r) => {
         if (!live) return;
         setTerms(r.data || []);
-        setTermYears((r.data || []).length ? String(Math.max(...r.data)) : "");
+        if (!keeping) {
+          setTermYears((r.data || []).length ? String(Math.max(...r.data)) : "");
+        }
       })
       .catch(() => live && setTerms([]));
     return () => {
@@ -363,6 +396,7 @@ export default function CustomerPortal({
           occupation: occupation || undefined,
           ...(terms.length && termYears ? { termYears: Number(termYears) } : {}),
           declarationAccepted: appDeclared,
+          ...(draftRef ? { draftRef } : {}),
         },
       });
       onShop(result.data);
@@ -371,6 +405,7 @@ export default function CustomerPortal({
         (r) => r.product === choice && (r.tier || "") === (tierChoice || "") && r.status === "Pending Payment",
       );
       setChoice(null);
+      setDraftRef(null);
       setLives([]);
       setMessage(
         reserved
@@ -389,6 +424,53 @@ export default function CustomerPortal({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveDraft() {
+    if (!choice) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request(session, "/portfolio/shop/applications/draft", {
+        method: "POST",
+        body: {
+          product: choice,
+          tier: tierChoice || undefined,
+          ...(draftRef ? { draftRef } : {}),
+          ...(rated ? { lives: livesBody(lives) } : {}),
+          disclosures: answers,
+          occupation: occupation || undefined,
+          ...(terms.length && termYears ? { termYears: Number(termYears) } : {}),
+        },
+      });
+      onShop(result.data);
+      const saved = (result.data?.drafts || []).find(
+        (item) => item.product === choice && (item.tier || "") === (tierChoice || ""),
+      );
+      if (saved) setDraftRef(saved.id);
+      setMessage(choice + " is saved so you can finish it later. It is an application, not cover.");
+      notify("Application saved. It is not cover until you send it and pay.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function continueDraft(draft) {
+    const next = {};
+    for (const item of draft.disclosures || []) {
+      if (item.answer) next[item.code] = item.answer;
+    }
+    setResume(draft);
+    setDraftRef(draft.id);
+    setOccupation(draft.occupation || "");
+    setTermYears(draft.termYears ? String(draft.termYears) : "");
+    setAnswers(next);
+    setAppDeclared(false);
+    setChoice(draft.product);
+    setTierChoice(draft.tier || "");
+    setMessage(draft.product + " is saved, not cover. Finish the questions and send it when you are ready.");
   }
 
   // A workflow call on the customer's own policy or claim; the server answers with the refreshed portal.
@@ -689,7 +771,7 @@ export default function CustomerPortal({
                     const noCover = policy.status === NO_COVER;
                     const lapsesOn = noCover ? noCoverLapsesOn(policy) : "";
                     return (
-                      <li key={policy.id}>
+                      <li key={policy.id} id={"record-" + policy.id}>
                         <div className="customer-policy-card-head">
                           <span className="customer-policy-icon">
                             <ShieldCheck size={16} aria-hidden="true" />
@@ -829,6 +911,45 @@ export default function CustomerPortal({
           )}
         </section>
 
+        {drafts.length > 0 && (
+          <section className="customer-requests" id="saved-applications" aria-labelledby="saved-applications-heading">
+            <div className="customer-requests-head">
+              <h2 id="saved-applications-heading">
+                Saved to finish later <span>{drafts.length}</span>
+              </h2>
+              <p>
+                These are applications you have not sent. They are not cover, and nothing is reserved until you send
+                one and pay the first premium.
+              </p>
+            </div>
+            <ul>
+              {drafts.map((item) => (
+                <li key={item.id} className="is-pending" id={"record-" + item.id}>
+                  <span className="customer-request-icon" aria-hidden="true">
+                    <Clock3 size={15} />
+                  </span>
+                  <div>
+                    <strong>
+                      {item.product}
+                      {item.tier ? " · " + item.tier : ""} · not cover
+                    </strong>
+                    <small>
+                      {item.id}
+                      {item.updatedAt ? " · saved " + String(item.updatedAt).replace("T", " ").slice(0, 16) : ""}
+                      {item.outstanding?.length ? " · still to do: " + item.outstanding.length : ""}
+                    </small>
+                    <div className="customer-offer-actions">
+                      <button type="button" className="btn secondary" onClick={() => continueDraft(item)}>
+                        Continue
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {applications.length > 0 && (
           <section className="customer-requests" id="your-applications" aria-labelledby="customer-applications-heading">
             <div className="customer-requests-head">
@@ -843,9 +964,9 @@ export default function CustomerPortal({
             <ul>
               {applications.map((item) => {
                 const offer = offers[item.id];
-                const declined = ["Declined", "Withdrawn", "Postponed"].includes(item.status);
+                const declined = ["Declined", "Withdrawn", "Postponed", "Expired"].includes(item.status);
                 return (
-                  <li key={item.id} className={declined ? "is-rejected" : "is-pending"}>
+                  <li key={item.id} className={declined ? "is-rejected" : "is-pending"} id={"record-" + item.id}>
                     <span className="customer-request-icon" aria-hidden="true">
                       {declined ? <X size={15} /> : <Clock3 size={15} />}
                     </span>
@@ -923,7 +1044,7 @@ export default function CustomerPortal({
               {requests.map((item) => {
                 const pending = item.status === "Pending Payment";
                 return (
-                  <li key={item.id} className={pending ? "is-pending" : "is-rejected"}>
+                  <li key={item.id} className={pending ? "is-pending" : "is-rejected"} id={"record-" + item.id}>
                     <span className="customer-request-icon" aria-hidden="true">
                       {pending ? <Clock3 size={15} /> : <X size={15} />}
                     </span>
@@ -1003,6 +1124,7 @@ export default function CustomerPortal({
               {claims.map((item) => (
                 <li
                   key={item.id}
+                  id={"record-" + item.id}
                   className={["Rejected"].includes(item.status) ? "is-rejected" : "is-pending"}
                 >
                   <span className="customer-request-icon" aria-hidden="true">
@@ -1244,11 +1366,11 @@ export default function CustomerPortal({
                                   {tier.popular && <em>Most chosen</em>}
                                 </span>
                                 <strong>
-                                  BWP {Number(tier.cover).toLocaleString("en-GB")}
+                                  {CURRENCY} {Number(tier.cover).toLocaleString("en-GB")}
                                   {coverSuffix(product)}
                                 </strong>
                                 <small>
-                                  {tier.priceIsFrom ? "from " : ""}BWP {tier.premium}/month
+                                  {tier.priceIsFrom ? "from " : ""}{CURRENCY} {tier.premium}/month
                                 </small>
                               </label>
                             ))}
@@ -1349,11 +1471,19 @@ export default function CustomerPortal({
                           </p>
                         )}
                         <button
+                          className="btn secondary"
+                          type="button"
+                          disabled={busy || !canRequest}
+                          onClick={saveDraft}
+                        >
+                          {busy ? "Saving…" : "Save and finish later"}
+                        </button>
+                        <button
                           className="btn primary"
                           type="submit"
                           disabled={busy || !canRequest}
                         >
-                          {busy ? "Reserving…" : "Buy cover"}
+                          {busy ? "Reserving…" : draftRef ? "Send application" : "Buy cover"}
                         </button>
                       </div>
                     </form>
@@ -1363,7 +1493,7 @@ export default function CustomerPortal({
             })}
           </div>
           <p className="customer-pricing-note">
-            All amounts are in Botswana Pula (BWP).
+            All amounts are in {CURRENCY}.
           </p>
           {!visibleProducts.length && (
             <p className="subtitle">No products match that need right now.</p>

@@ -15,6 +15,7 @@ import {
   when,
 } from "./ui/workspace";
 import "./checkout.css";
+import { CURRENCY } from "./data";
 
 // Staff reconciliation of premium payments (spec 13, NFR-11): every provider transaction with how it settled, and the
 // raw gateway log behind it. Read-only; READ_PAYMENT (the Collections page's own code) opens it.
@@ -61,7 +62,7 @@ export function TransactionStatus({ status }) {
   return <Badge tone={STATUS_TONE[status] || "blue"}>{STATUS_LABEL[status] || status}</Badge>;
 }
 
-const money = (tx) => (tx.currency && tx.currency !== "BWP" ? tx.currency + " " + tx.amount : pula(tx.amount));
+const money = (tx) => (tx.currency && tx.currency !== CURRENCY ? tx.currency + " " + tx.amount : pula(tx.amount));
 
 export default function PaymentTransactions({ session }) {
   const list = useResource(session, "/payments/transactions", []);

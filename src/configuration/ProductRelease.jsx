@@ -2,6 +2,7 @@ import React, { useRef, useState } from "react";
 import { CheckCircle2, Download, FileUp, Play, Rocket, RotateCcw, Send, ShieldOff, XCircle } from "lucide-react";
 import { request } from "../api";
 import { Badge, Button, DataTable, Dialog, ErrorNote, Field, FormGrid, can, useAction, useResource, when } from "../ui/workspace";
+import { CURRENCY } from "../data";
 
 // SH02 release workspace for one product configuration (NS-SH02-001/002/003/006, AT-SH02-01, NS-SH03-006): the
 // release checklist, the release manifest (frozen with its checksum at approval), the golden cases an actuary
@@ -21,7 +22,7 @@ export function ConfigStatus({ value }) {
   return <Badge tone={STATUS_TONE[value]}>{value}</Badge>;
 }
 
-const pula = (v) => (v == null ? "Refused" : "BWP " + Number(v).toLocaleString("en-GB", { minimumFractionDigits: 2 }));
+const pula = (v) => (v == null ? "Refused" : CURRENCY + " " + Number(v).toLocaleString("en-GB", { minimumFractionDigits: 2 }));
 
 function download(name, data) {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });

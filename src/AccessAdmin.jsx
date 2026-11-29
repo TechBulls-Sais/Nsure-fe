@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from "react";
 import { AWAITING_APPROVAL_MESSAGE, awaitingApproval, fetchFile, request } from "./api";
 import { Dialog, can, pula, useConfirm } from "./ui/workspace";
 import "./access.css";
+import { CURRENCY } from "./data";
 
 // Access administration: roles, the permission vocabulary, users and claim approval limits. The page opens with any
 // of READ_ROLE, READ_USER or READ_PERMISSION, and each tab and action shows only with the code its endpoint checks
@@ -589,6 +590,8 @@ function EvidencePanel({ session }) {
   const blankFilter = { entityRef: "", entityType: "", actor: "", from: "", to: "" };
   const [filter, setFilter] = useState(blankFilter);
   const [check, setCheck] = useState(null);
+  // NS-SH11-005: how long audit evidence is kept.
+  const [retention, setRetention] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The same filters drive the list and the CSV export (NS-SH11-007): record, record type, who, and a date range.
@@ -609,6 +612,9 @@ function EvidencePanel({ session }) {
   };
   useEffect(() => {
     load(blankFilter);
+    request(session, "/audits/evidence/retention")
+      .then((r) => setRetention(r.data))
+      .catch(() => setRetention(null));
   }, [session]);
   const verify = async () => {
     setBusy(true);
@@ -658,6 +664,13 @@ function EvidencePanel({ session }) {
           </button>
         </div>
       </div>
+      {retention && (
+        <p className="muted small">
+          Retention: {retention.retentionYears} years from the day each record was made
+          {retention.oldestKeptUntil ? " (the oldest is kept until " + retention.oldestKeptUntil + ")" : ""}. Records are
+          never edited or deleted by the application.
+        </p>
+      )}
       {check && (
         <p className={"notice " + (check.intact ? "" : "danger")} role="status">
           {check.intact
@@ -709,17 +722,36 @@ function EvidencePanel({ session }) {
         </button>
       </form>
       <ResourceTable
-        columns={["#", "When", "Who", "What", "Record", "Why", "Reference"]}
+        columns={["#", "When", "Who", "Via", "What", "Record", "Change", "Why", "Reference"]}
         rows={rows}
         render={(e) => (
           <>
             <td>{e.sequenceNo}</td>
             <td>{when(e.occurredAt)}</td>
-            <td>{e.actor}</td>
+            <td>
+              {e.actor}
+              {/* NS-DAT-004: the actor's roles when the change was made. */}
+              {e.actorRole && (
+                <>
+                  <br />
+                  <small>{e.actorRole}</small>
+                </>
+              )}
+            </td>
+            <td>{e.channel ? e.channel.toLowerCase() : "—"}</td>
             <td>{e.action}</td>
             <td>
               {e.entityType}
               {e.entityRef ? " " + e.entityRef : ""}
+            </td>
+            <td>
+              {e.beforeState || e.afterState ? (e.beforeState || "new") + " → " + (e.afterState || "—") : "—"}
+              {e.approvalRef && (
+                <>
+                  <br />
+                  <small>approval {e.approvalRef}</small>
+                </>
+              )}
             </td>
             <td>{e.reason || "—"}</td>
             <td>
@@ -1806,7 +1838,7 @@ function Editor({ editor, setEditor, roles, rolesById, permissions, profile, all
               {!form.approvesClaims && " This role does not approve claims today, so the limit applies once it does."}
             </p>
             <label className="form-label">
-              Maximum payout (BWP)
+              Maximum payout ({CURRENCY})
               <input
                 className="input"
                 type="number"

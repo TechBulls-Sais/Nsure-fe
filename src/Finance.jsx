@@ -20,6 +20,7 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import { CURRENCY } from "./data";
 
 // SH08 insurance subledger: trial balance, journals, posting rules, periods, exceptions and GL export.
 
@@ -578,7 +579,7 @@ function Periods({ session, notify, profile }) {
       message:
         "Period " + code + " is closed." + counts +
         (acknowledge
-          ? " You have accepted closing it with any unposted events, unexported journals and unacknowledged GL batches."
+          ? " With open items, your request waits for another person with close authority to authorise it."
           : " Closing lists any unposted events, unexported journals and unacknowledged GL batches."),
       confirmLabel: "Close period",
       tone: "danger",
@@ -606,6 +607,17 @@ function Periods({ session, notify, profile }) {
       verdict === "approve" ? "Period " + p.code + " reopened" : "Reopening of " + p.code + " declined",
     );
     if (done) periods.reload();
+  };
+  // AT-SH08-03: a close with open items someone else acknowledged waits for a second CLOSE_PERIOD holder.
+  const decideClose = async (p, verdict) => {
+    const done = await action.run(
+      () => request(session, `/finance/periods/${p.code}/close/${verdict}`, { method: "POST" }),
+      verdict === "approve" ? "Period " + p.code + " closed" : "Closing " + p.code + " with open items declined",
+    );
+    if (done) {
+      periods.reload();
+      report.reload();
+    }
   };
   return (
     <>
@@ -681,7 +693,7 @@ function Periods({ session, notify, profile }) {
               render: (r) =>
                 !r.reopenRequestedBy ? (
                   "—"
-                ) : can(profile, "APPROVE_JOURNAL") && r.reopenRequestedBy !== profile?.username ? (
+                ) : can(profile, "REOPEN_PERIOD") && r.reopenRequestedBy !== profile?.username ? (
                   <span className="ws-row-actions">
                     <small className="ws-hint">{r.reopenRequestedBy + ": " + r.reopenReason}</small>
                     <Button variant="secondary" busy={action.busy} onClick={() => decideReopen(r, "approve")}>
@@ -693,6 +705,26 @@ function Periods({ session, notify, profile }) {
                   </span>
                 ) : (
                   <small className="ws-hint">{"Asked by " + r.reopenRequestedBy + "; waiting for another person"}</small>
+                ),
+            },
+            {
+              key: "closeRequest",
+              label: "Close with open items",
+              render: (r) =>
+                !r.closeRequestedBy ? (
+                  "—"
+                ) : can(profile, "CLOSE_PERIOD") && r.closeRequestedBy !== profile?.username ? (
+                  <span className="ws-row-actions">
+                    <small className="ws-hint">{r.closeRequestedBy + ": " + r.closeReason + " (" + (r.closeItems || "") + ")"}</small>
+                    <Button variant="secondary" busy={action.busy} onClick={() => decideClose(r, "approve")}>
+                      Authorise close
+                    </Button>
+                    <Button variant="ghost" busy={action.busy} onClick={() => decideClose(r, "reject")}>
+                      Decline
+                    </Button>
+                  </span>
+                ) : (
+                  <small className="ws-hint">{"Asked by " + r.closeRequestedBy + "; waiting for another person"}</small>
                 ),
             },
           ]}
@@ -1197,6 +1229,20 @@ function Reconciliation({ session, notify, profile }) {
             periodFrom: upload.periodFrom,
             periodTo: upload.periodTo,
             lines: parseStatementLines(upload.lines),
+            ...(upload.externalBatchId?.trim()
+              ? {
+                  manifest: {
+                    schemaVersion: "statement-1",
+                    source: (upload.source || upload.provider).trim(),
+                    externalBatchId: upload.externalBatchId.trim(),
+                    recordCount: parseStatementLines(upload.lines).length,
+                    currency: CURRENCY,
+                    controlTotal: parseStatementLines(upload.lines)
+                      .reduce((sum, line) => sum + Number(line.amount || 0), 0)
+                      .toFixed(2),
+                  },
+                }
+              : {}),
           },
         }),
       "Statement reconciled",
@@ -1238,7 +1284,7 @@ function Reconciliation({ session, notify, profile }) {
           manage && (
             <Button
               icon={Upload}
-              onClick={() => setUpload({ provider: "", periodFrom: today, periodTo: today, lines: "" })}
+              onClick={() => setUpload({ provider: "", periodFrom: today, periodTo: today, lines: "", externalBatchId: "", source: "" })}
             >
               Reconcile a statement
             </Button>
@@ -1302,6 +1348,7 @@ function Reconciliation({ session, notify, profile }) {
           columns={[
             { key: "ref", label: "Statement" },
             { key: "provider", label: "Provider" },
+            { key: "externalBatchId", label: "External id", render: (s) => s.externalBatchId || "—" },
             { key: "periodFrom", label: "Period", render: (s) => s.periodFrom + " to " + s.periodTo },
             { key: "lines", label: "Lines", align: "right" },
             { key: "matched", label: "Matched", align: "right" },
@@ -1349,12 +1396,26 @@ function Reconciliation({ session, notify, profile }) {
                 onChange={(e) => setUpload({ ...upload, periodTo: e.target.value })}
               />
             </Field>
+            <Field label="External batch id" hint="Optional. The same id for this provider is not staged again.">
+              <input
+                value={upload.externalBatchId || ""}
+                maxLength={80}
+                onChange={(e) => setUpload({ ...upload, externalBatchId: e.target.value })}
+              />
+            </Field>
+            <Field label="Source" hint="Who sent the file, when an external batch id is set.">
+              <input
+                value={upload.source || ""}
+                maxLength={80}
+                onChange={(e) => setUpload({ ...upload, source: e.target.value })}
+              />
+            </Field>
             <Field label="Statement lines" full>
               <textarea
                 required
                 rows={8}
                 className="textarea"
-                placeholder={"reference,amount,currency,valueDate\nOM-1001,120.00,BWP," + today}
+                placeholder={"reference,amount,currency,valueDate\nOM-1001,120.00," + CURRENCY + "," + today}
                 value={upload.lines}
                 onChange={(e) => setUpload({ ...upload, lines: e.target.value })}
               />
@@ -1548,9 +1609,9 @@ function Suspense({ session, notify, profile }) {
                 label="Allocations"
                 full
                 hint={
-                  "Unapplied BWP " +
+                  "Unapplied " + CURRENCY + " " +
                   clearing.unapplied +
-                  " · allocating BWP " +
+                  " · allocating " + CURRENCY + " " +
                   clearing.lines.reduce((sum, l) => sum + (Number(l.amount) || 0), 0).toFixed(2) +
                   ". A line below the policy's due amount part-pays its instalment."
                 }
@@ -1826,7 +1887,7 @@ function Refunds({ session, notify, profile }) {
             <Field label="Policy">
               <input value={form.policyRef} maxLength={40} placeholder="POL-…" onChange={set("policyRef")} />
             </Field>
-            <Field label="Amount (BWP)">
+            <Field label={"Amount (" + CURRENCY + ")"}>
               <input type="number" min="0.01" step="0.01" required value={form.amount} onChange={set("amount")} />
             </Field>
             <Field label="Payee">
@@ -2161,7 +2222,7 @@ function Billing({ session, notify, profile }) {
       {moving && (
         <Drawer
           title={"Move " + moving.ref}
-          description={"BWP " + Number(moving.amount).toFixed(2) + " from " + moving.instalmentRef + ". Nothing changes until a different person approves."}
+          description={CURRENCY + " " + Number(moving.amount).toFixed(2) + " from " + moving.instalmentRef + ". Nothing changes until a different person approves."}
           onClose={() => setMoving(null)}
         >
           <FormGrid busy={action.busy} error={action.error} onSubmit={requestMove} submitLabel="Send for approval">
@@ -2199,7 +2260,7 @@ function Billing({ session, notify, profile }) {
       {adjusting && (
         <Drawer title={"Adjust " + adjusting.ref} description="A negative amount reduces what is owed; the billed amount itself never changes." onClose={() => setAdjusting(null)}>
           <FormGrid busy={action.busy} error={action.error} onSubmit={adjust} submitLabel="Record adjustment">
-            <Field label="Amount (BWP, signed)">
+            <Field label={"Amount (" + CURRENCY + ", signed)"}>
               <input type="number" step="0.01" required value={adjusting.amount} onChange={(e) => setAdjusting({ ...adjusting, amount: e.target.value })} />
             </Field>
             <Field label="Reason" full>

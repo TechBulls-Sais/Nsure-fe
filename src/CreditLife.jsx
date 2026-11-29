@@ -19,6 +19,7 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import { CURRENCY } from "./data";
 
 // IL05 individual credit life: loans registered for a lender, each with its own credit life policy. Cover needs both
 // the disbursement and the first premium; balances come from the lender; claims and early settlements close the loan.
@@ -91,6 +92,7 @@ export default function CreditLife({ session, notify, profile }) {
         tabs={[
           ["loans", "Loans"],
           ["queue", "Lender submissions"],
+          ["notices", "Refused settlements"],
           ["lenders", "Lenders"],
           ["refunds", "Refunds"],
           ["rule", "Product rule"],
@@ -98,6 +100,7 @@ export default function CreditLife({ session, notify, profile }) {
       />
       {tab === "loans" && <Loans session={session} notify={notify} profile={profile} resource={loans} onOpen={setOpen} onChange={reload} />}
       {tab === "queue" && <SubmissionsQueue loans={loans} onOpen={setOpen} />}
+      {tab === "notices" && <SettlementNotices session={session} />}
       {tab === "lenders" && <Lenders session={session} notify={notify} profile={profile} onChange={reload} />}
       {tab === "refunds" && <Refunds session={session} notify={notify} profile={profile} onChange={reload} />}
       {tab === "rule" && <Rule session={session} notify={notify} profile={profile} />}
@@ -166,6 +169,34 @@ function SubmissionsQueue({ loans, onOpen }) {
 }
 
 // ── loans ───────────────────────────────────────────────────────────────────────────────────────
+
+function SettlementNotices({ session }) {
+  const notices = useResource(session, "/credit/settlement-notices", []);
+  return (
+    <Panel
+      title="Refused settlement notices"
+      subtitle="A lender's settlement that was not applied: the loan is unknown, it conflicts with a settlement already recorded, or the rules blocked it. Sending the same notice again does not add a second row."
+    >
+      <ErrorNote error={notices.error} />
+      <DataTable
+        rows={notices.data || []}
+        rowKey={(r) => r.ref}
+        loading={notices.loading && !notices.data?.length}
+        empty="No refused settlement notices"
+        columns={[
+          { key: "ref", label: "Notice" },
+          { key: "outcome", label: "Outcome", render: (r) => <Badge tone="amber">{r.outcome}</Badge> },
+          { key: "lenderLoanId", label: "Lender loan" },
+          { key: "loanRef", label: "Our loan", render: (r) => r.loanRef || "—" },
+          { key: "settlementReference", label: "Settlement", render: (r) => r.settlementReference || "—" },
+          { key: "fileReference", label: "File", render: (r) => r.fileReference || "—" },
+          { key: "reason", label: "Why" },
+          { key: "receivedAt", label: "Received", render: (r) => when(r.receivedAt) },
+        ]}
+      />
+    </Panel>
+  );
+}
 
 function Loans({ session, notify, profile, resource, onOpen, onChange }) {
   const lenders = useResource(session, "/credit/lenders", []);
@@ -276,11 +307,26 @@ function Loans({ session, notify, profile, resource, onOpen, onChange }) {
                 ))}
               </select>
             </Field>
-            <Field label="Principal (BWP)">
+            <Field label={"Principal (" + CURRENCY + ")"}>
               <input type="number" min="1" step="0.01" value={form.principal} onChange={set("principal")} required />
             </Field>
             <Field label="Term (months)" hint={r ? r.minTermMonths + "–" + r.maxTermMonths + " months" : undefined}>
               <input type="number" min="1" value={form.termMonths} onChange={set("termMonths")} required />
+            </Field>
+            <Field label="Interest rate (% a year)" hint="Optional: stores the repayment schedule">
+              <input type="number" min="0" max="100" step="0.01" value={form.interestRate || ""} onChange={set("interestRate")} />
+            </Field>
+            {(form.secured || form.pensioner) && (
+              <Field label="Exception evidence" hint="Needed when cover runs past the normal cessation age (bond or pension document reference)">
+                <input value={form.exceptionEvidence || ""} onChange={set("exceptionEvidence")} />
+              </Field>
+            )}
+            <Field label="Authoritative balance">
+              <select value={form.balanceSource || "LENDER_FILE"} onChange={set("balanceSource")}>
+                <option value="LENDER_FILE">Lender balance files</option>
+                <option value="LENDER_API">Lender interface</option>
+                <option value="AMORTISATION_SCHEDULE">The repayment schedule (needs the interest rate)</option>
+              </select>
             </Field>
             <Field
               label="Premium"
@@ -333,6 +379,38 @@ function Loans({ session, notify, profile, resource, onOpen, onChange }) {
         </Drawer>
       )}
     </>
+  );
+}
+
+/** NS-IL05-001: the loan's stored repayment schedule and which balance is authoritative. */
+function RepaymentSchedule({ session, base }) {
+  const s = useResource(session, base + "/repayment-schedule", null).data;
+  if (!s) return null;
+  return (
+    <Panel
+      title="Repayment schedule"
+      subtitle={
+        "Authoritative balance: " +
+        ({ LENDER_FILE: "lender balance files", LENDER_API: "lender interface", AMORTISATION_SCHEDULE: "this schedule" }[s.balanceSource] ||
+          s.balanceSource) +
+        (s.interestRate != null ? " · " + s.interestRate + "% a year" : " · no interest rate recorded, so no schedule")
+      }
+    >
+      {s.instalments.length > 0 && (
+        <DataTable
+          rows={s.instalments}
+          rowKey={(i) => i.instalmentNo}
+          columns={[
+            { key: "instalmentNo", label: "#" },
+            { key: "dueDate", label: "Due", render: (i) => i.dueDate || "after disbursement" },
+            { key: "payment", label: "Payment", align: "right", render: (i) => pula(i.payment) },
+            { key: "interest", label: "Interest", align: "right", render: (i) => pula(i.interest) },
+            { key: "principal", label: "Principal", align: "right", render: (i) => pula(i.principal) },
+            { key: "closingBalance", label: "Balance after", align: "right", render: (i) => pula(i.closingBalance) },
+          ]}
+        />
+      )}
+    </Panel>
   );
 }
 
@@ -615,6 +693,7 @@ function LoanDrawer({ session, notify, profile, loanRef, onClose, onOpen }) {
               )}
             </Panel>
           )}
+          <RepaymentSchedule session={session} base={base} />
           {open && l.disbursementDate && <ClosurePreview session={session} base={base} loan={l} />}
           {open && d.settlementToday && l.disbursementDate && (
             <Panel title="If the loan were settled today">
@@ -746,7 +825,7 @@ function LoanDrawer({ session, notify, profile, loanRef, onClose, onOpen }) {
                 <Field label="Balance dated">
                   <input type="date" max={today()} value={form.effectiveDate} onChange={set("effectiveDate")} required />
                 </Field>
-                <Field label="Outstanding balance (BWP)">
+                <Field label={"Outstanding balance (" + CURRENCY + ")"}>
                   <input type="number" min="0" step="0.01" value={form.balance} onChange={set("balance")} required />
                 </Field>
               </>
@@ -854,7 +933,7 @@ function LoanDrawer({ session, notify, profile, loanRef, onClose, onOpen }) {
                 <Field label="Settlement reference for this loan">
                   <input value={form.settlementReference} onChange={set("settlementReference")} required />
                 </Field>
-                <Field label="New principal (BWP)">
+                <Field label={"New principal (" + CURRENCY + ")"}>
                   <input type="number" min="1" step="0.01" value={form.principal} onChange={set("principal")} required />
                 </Field>
                 <Field label="New term (months)">
@@ -901,7 +980,15 @@ function Lenders({ session, notify, profile, onChange }) {
     const done = await save.run(() =>
       request(session, "/credit/lenders/" + form.lenderRef + (settlement ? "/settlements" : "/balances"), {
         method: "POST",
-        body: settlement ? { fileReference: form.batchReference, rows } : { batchReference: form.batchReference, rows },
+        body: settlement
+          ? { fileReference: form.batchReference, rows }
+          : {
+              batchReference: form.batchReference,
+              rows,
+              // NS-IL05-004: the file's own control totals, checked before any row is applied.
+              ...(form.recordCount ? { recordCount: Number(form.recordCount) } : {}),
+              ...(form.controlTotal ? { controlTotal: form.controlTotal } : {}),
+            },
       }),
     );
     if (done) {
@@ -1029,6 +1116,12 @@ function Lenders({ session, notify, profile, onChange }) {
                 <Field label="File reference" full>
                   <input value={form.batchReference} onChange={(e) => setForm({ ...form, batchReference: e.target.value })} placeholder="e.g. BAL-2026-11" required />
                 </Field>
+                <Field label="Rows the file states" hint="From the lender's file header">
+                  <input type="number" min="1" value={form.recordCount || ""} onChange={(e) => setForm({ ...form, recordCount: e.target.value })} />
+                </Field>
+                <Field label="Control total the file states" hint="Sum of the balances; checked before anything is applied">
+                  <input type="number" step="0.01" value={form.controlTotal || ""} onChange={(e) => setForm({ ...form, controlTotal: e.target.value })} />
+                </Field>
                 <Field label="Rows" full>
                   <textarea
                     className="ws-textarea"
@@ -1079,17 +1172,22 @@ function Refunds({ session, notify, profile, onChange }) {
             { key: "borrowerName", label: "Borrower" },
             { key: "amount", label: "Amount", align: "right", sortValue: (r) => Number(r.amount), render: (r) => pula(r.amount) },
             { key: "formula", label: "How it was worked out" },
+            { key: "requestedBy", label: "Raised by", render: (r) => r.requestedBy || "—" },
             { key: "status", label: "Status", render: (r) => <Badge tone={r.status === "PAID" ? "green" : "amber"}>{r.status === "PAID" ? "Paid" : "To pay"}</Badge> },
             {
               key: "act",
               label: "",
               render: (r) =>
                 r.status === "DUE" &&
-                can(profile, "PAY_CREDIT_REFUND") && (
+                can(profile, "PAY_CREDIT_REFUND") &&
+                // AT-SH10-01: whoever raised the refund (settled the loan) cannot pay it.
+                (r.requestedBy && r.requestedBy === profile?.username ? (
+                  <small className="muted">Raised by you: another person pays it</small>
+                ) : (
                   <Button variant="secondary" onClick={() => setPaying({ ref: r.ref, amount: r.amount, reference: "" })}>
                     Record payment
                   </Button>
-                ),
+                )),
             },
           ]}
         />
@@ -1116,19 +1214,43 @@ function Rule({ session, notify, profile }) {
   const r = rule.data;
   const set = (key) => (e) => setForm({ ...form, [key]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   const submit = async () => {
-    const done = await save.run(() => request(session, "/credit/rule", { method: "PUT", body: form }), "Rule saved");
+    const done = await save.run(
+      () => request(session, "/credit/rule", { method: "PUT", body: form }),
+      "Rule change proposed: another person approves it",
+    );
     if (done) {
       rule.setData(done.data);
       setForm(null);
     }
   };
+  // NS-IL05-002: a change applies only once someone other than its proposer approves it.
+  const decide = async (approve) => {
+    const note = window.prompt(approve ? "Note for approving the rule change" : "Why is the change rejected?");
+    if (!note) return;
+    const done = await save.run(
+      () => request(session, "/credit/rule/decision", { method: "POST", body: { approve, note } }),
+      approve ? "Rule change approved" : "Rule change rejected",
+    );
+    if (done) rule.setData(done.data);
+  };
+  const me = session?.username;
   return (
     <>
       <Panel
         title="Individual Credit rule"
         subtitle="Who may be covered and for how long, the premium rate, the waiting period, how current a balance must be, and how a refund is worked out."
         action={
-          r &&
+          r && r.pendingBy ? (
+            r.pendingBy !== me && can(profile, "MANAGE_CREDIT_RULE") ? (
+              <span className="ws-row-actions">
+                <small className="ws-hint">Change by {r.pendingBy} waiting</small>
+                <Button variant="secondary" onClick={() => decide(true)}>Approve change</Button>
+                <Button variant="ghost" onClick={() => decide(false)}>Reject</Button>
+              </span>
+            ) : (
+              <small className="ws-hint">Your change (v{r.versionNo} → next) waits for another person</small>
+            )
+          ) : r &&
           can(profile, "MANAGE_CREDIT_RULE") && (
             <Button icon={Pencil} onClick={() => setForm({ ...r })}>
               Change
@@ -1254,6 +1376,12 @@ function Rule({ session, notify, profile }) {
               <select value={form.surplusPayee} onChange={set("surplusPayee")}>
                 <option value="ESTATE">The estate</option>
                 <option value="NOMINATED_BENEFICIARY">The nominated beneficiary</option>
+              </select>
+            </Field>
+            <Field label="Second cover for a borrower">
+              <select value={form.duplicateCover || "ALLOW"} onChange={set("duplicateCover")}>
+                <option value="ALLOW">Allowed</option>
+                <option value="REFUSE_SAME_BORROWER">Refused unless the new loan refinances the old one</option>
               </select>
             </Field>
             <Field label="Minimum entry age">

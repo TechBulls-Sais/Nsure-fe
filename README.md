@@ -56,22 +56,22 @@ What a staff user sees follows the permission codes in `GET /me` (`permissions`;
 ## Demo boundaries
 
 - All people, records, premiums, cover amounts, metrics, and activity are fictional or illustrative. They are not approved tariffs or contractual promises.
-- Portfolio dashboard totals are fixed showcase figures; workbench record counts reflect the smaller interactive sample dataset.
-- Business record changes are held in React memory and reset on refresh. Only the dummy login flag is held in sessionStorage. Signing out does not clear the in-memory dataset; Settings → Reset demo data does.
-- Document actions simulate receipt of evidence; no document bytes are uploaded or stored. The census uses a sample file preview and does not mutate scheme membership.
-- AI replies are scripted, not produced by a model. No messages are sent to customers.
-- All approvals, issuance, and settlements are simulations. There is no server-side authentication, authorization, financial processing, or secure data storage.
+- Every workspace screen reads and writes through the Nsure backend (`src/api.js` `request()`); records persist in the backend database, not in React memory. `src/data.js` holds formatting helpers only.
+- Uploads (identity documents, claim evidence, agent evidence) are sent to the backend, held in document quarantine and released by a different person. Census files are staged, validated row by row and committed to scheme membership by the backend.
+- The backend authenticates every request, checks permissions server-side and keeps audit evidence. UI guards in `src/access.js` only hide what a role cannot do.
+- External providers (bank and payment rails, Email/WhatsApp/SMS, KYC/AML screening, GL, reinsurer feeds) are simulators in the backend until the insurer's providers are contracted. No real money moves and no real messages are sent.
+- The "assistants" are deterministic rules, not an AI model. Tariffs, limits and rules are labelled demo defaults pending insurer decisions D01–D18.
+- Money is shown in the installation currency from `/public/config` (`currency`), not a fixed code.
 
 ## Structure and later Spring Boot integration
 
-- `src/data.js`: seed fixtures, display helpers, and illustrative product catalogue.
-- `src/App.jsx`: page views, reusable UI elements, dialogs, session state, and local actions.
+- `src/api.js`: the backend client (`request()`), with `Idempotency-Key` and `If-Match` headers on commands.
+- `src/data.js`: formatting helpers (money in the installation currency, dates).
+- `src/App.jsx` and the feature modules (`Workflow.jsx`, `GroupAdmin.jsx`, `Finance.jsx`, `Distribution.jsx`, `Reinsurance.jsx`, …): page views calling the backend.
 - `src/styles.css`: responsive design system and page styles.
 - `src/main.jsx`: React entry point.
 
-Replace seed state and local mutation handlers with a typed API client when the backend is introduced. Define OpenAPI contracts, split pages into feature modules, and add real identity/object authorization before using real customer data. The backend must own product/rate versions, calculations, validation, approval guards, audit evidence, idempotency, state transitions, and financial effects. UI guards are demonstration behavior only.
-
-Scope follows the supplied Nsure specification: Individual Life application/policy journeys, customer records, claims, Group scheme previews, products, collections, and governed AI previews. Commissions, reinsurance, subledger posting, provider integrations, and a full product rule engine are outside this frontend milestone.
+The backend owns product and rate versions, calculations, validation, approval guards, audit evidence, idempotency, state transitions and financial effects; its OpenAPI description is at `/api/v3/api-docs`. Scope covers Individual Life, Group, shared services (party, product release, rating, billing, claims, distribution and commissions, reinsurance, subledger, documents, communications, workflow, security, integration, reporting) and the partner and customer portals.
 
 ## Browser smoke checks
 

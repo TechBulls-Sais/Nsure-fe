@@ -75,8 +75,10 @@ export function policyTone(status) {
 }
 
 export const CLAIM_STATES = [
+  "Notified",
   "Initiated",
   "Under Review",
+  "Evidence Pending",
   "Recommended",
   "Approved",
   "Payout Sent",
@@ -86,7 +88,8 @@ export const CLAIM_STATES = [
   "Closed",
 ];
 
-const OPEN_CLAIM = ["Initiated", "Under Review", "Recommended"];
+// §09-CLAIM: Evidence Pending waits for evidence the assessor asked for, then goes back to Under Review.
+const OPEN_CLAIM = ["Notified", "Initiated", "Under Review", "Evidence Pending", "Recommended"];
 /** The payout settled: Paid, whether or not the claim has since been closed. */
 export const SETTLED_CLAIM = ["Paid", "Closed"];
 
@@ -259,12 +262,59 @@ export function ClaimDocuments({ claim, ...props }) {
         blocked: null,
       };
   return (
-    <DocumentsPanel
-      record={claim}
-      open={!closed}
-      generate={generate}
-      {...props}
-    />
+    <>
+      <DocumentsPanel record={claim} open={!closed} generate={generate} {...props} />
+      {props.canGenerate && <ClaimLetter claim={claim} {...props} />}
+    </>
+  );
+}
+
+/** NS-SH09A-002: issues a claim letter from a published claim-letter template; the letter is filed on the claim. */
+function ClaimLetter({ claim, session, notify, onUploaded }) {
+  const [templates, setTemplates] = useState([]);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    request(session, "/portfolio/document-templates")
+      .then((r) => {
+        const letters = (r.data?.templates || []).filter((t) => t.kind === "CLAIM_LETTER" && t.status === "APPROVED");
+        setTemplates(letters);
+        setCode(letters[0]?.code || "");
+      })
+      .catch(() => setTemplates([]));
+  }, [session]);
+  if (!templates.length) return null;
+  const issue = async () => {
+    setBusy(true);
+    try {
+      const r = await request(session, "/portfolio/claims/" + claim.id + "/documents/generate", {
+        method: "POST",
+        body: { templateCode: code },
+      });
+      onUploaded?.(r.data);
+      notify?.("Letter issued and filed on " + claim.id + ".");
+    } catch (error) {
+      notify?.(error.message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="detail-actions">
+      <label className="form-label">
+        <span>Claim letter</span>
+        <select className="input" value={code} onChange={(e) => setCode(e.target.value)}>
+          {templates.map((t) => (
+            <option key={t.code + t.versionNo} value={t.code}>
+              {t.title} (v{t.versionNo})
+            </option>
+          ))}
+        </select>
+      </label>
+      <Btn variant="secondary" disabled={busy || !code} onClick={issue}>
+        Issue letter
+      </Btn>
+    </div>
   );
 }
 
@@ -589,7 +639,7 @@ function DocumentsPanel({
   );
 }
 
-export function BeneficiaryList({ beneficiaries = [], onRemove, busy }) {
+export function BeneficiaryList({ beneficiaries = [], onRemove, onVerify, me, busy }) {
   if (!beneficiaries.length) return <p className="muted">No beneficiaries yet. A claim pays a beneficiary.</p>;
   return (
     <ul className="wf-beneficiaries">
@@ -604,8 +654,14 @@ export function BeneficiaryList({ beneficiaries = [], onRemove, busy }) {
               {b.relationship}
               {b.mobile ? " · " + b.mobile : ""}
               {b.payoutMethod ? " · " + b.payoutMethod + " " + b.accountRef : " · no payout details"}
+              {b.payoutMethod ? (b.payoutVerified ? " · payout verified" : " · payout not verified") : ""}
             </small>
           </div>
+          {onVerify && b.payoutMethod && !b.payoutVerified && me && me !== b.payoutEnteredBy && (
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => onVerify(b)}>
+              Verify payout
+            </button>
+          )}
           {onRemove && (
             <button
               type="button"
@@ -838,6 +894,12 @@ export function PolicyWorkflowPanel({ session, policy: p, canManage, onUpdated, 
       <BeneficiaryList
         beneficiaries={p.beneficiaries}
         busy={busy}
+        me={profile?.username}
+        onVerify={
+          canManage && BENEFICIARY_STATES.includes(p.status)
+            ? (b) => call("/beneficiaries/" + b.id + "/verify-payout", { method: "POST" }, "Payout details verified.")
+            : null
+        }
         onRemove={
           canManage && BENEFICIARY_STATES.includes(p.status)
             ? async (b) => {
@@ -1180,6 +1242,8 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
           idempotencyKey: newIdempotencyKey(),
           body: {
             ...(payout ? { payoutAmount: Number(payout) } : {}),
+            // §10-CLAIM-APPROVE: the payee account being approved; a payee changed meanwhile is refused.
+            ...(payee.accountRef ? { payeeAccountRef: payee.accountRef } : {}),
             ...(softFailed.length ? { overrideReason: overrideReason.trim() } : {}),
             ...(breakGlass ? { fourEyesOverrideReason: fourEyesReason.trim() } : {}),
             ...(missingEvidence.length ? { evidenceOverrideReason: evidenceReason.trim() } : {}),
@@ -1363,6 +1427,7 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
             </label>
             <label className="wf-check-label">
               <input type="checkbox" name="verified" /> I checked these details against the claim documents
+              <small className="muted"> (if you changed the details, another person verifies them)</small>
             </label>
           </div>
           <div className="detail-actions">
@@ -1387,6 +1452,9 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
                 : "Add who this claim pays before it can be assessed."}
             </small>
           </div>
+          {!payee.verified && c.payeeChangedBy && (
+            <small className="muted">Changed by {c.payeeChangedBy}: someone else verifies it</small>
+          )}
           <span className={"badge " + (payee.verified ? "green" : "amber")}>
             <span className="status-dot" />
             {payee.verified ? "Verified" + (payee.verifiedBy ? " by " + payee.verifiedBy : "") : "Not verified"}
@@ -1517,6 +1585,38 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
             Assess &amp; recommend
           </Btn>
         )}
+        {can("register") && holds(profile, "CREATE_CLAIM") && (
+          <Btn
+            icon={BadgeCheck}
+            disabled={busy}
+            onClick={() => call("/register", { method: "POST", body: {} }, c.id + " is registered and its checks have run.")}
+          >
+            Register notification
+          </Btn>
+        )}
+        {can("request-evidence") && holds(profile, "ASSESS_CLAIM") && (
+          <ReasonAction
+            label="Ask for evidence"
+            icon={Clock3}
+            busy={busy}
+            placeholder="What is needed, e.g. a certified copy of the death certificate"
+            onConfirm={(reason) =>
+              call("/request-evidence", { method: "POST", body: { reason } }, c.id + " is waiting for evidence.")
+            }
+          />
+        )}
+        {can("evidence-received") && holds(profile, "ASSESS_CLAIM") && (
+          <ReasonAction
+            label="Evidence received"
+            icon={BadgeCheck}
+            variant="primary"
+            busy={busy}
+            placeholder="What arrived, e.g. certified copy received at the branch"
+            onConfirm={(note) =>
+              call("/evidence-received", { method: "POST", body: { note } }, c.id + " is back under review.")
+            }
+          />
+        )}
         {mayApprove && !blocked && softFailed.length > 0 && (
           <label className="form-label wf-override">
             <span>Reason for approving although {softFailed.join(" and ")} failed</span>
@@ -1556,16 +1656,20 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
             />
           </label>
         )}
-        {mayApprove && !blocked && partialPayout && (
+        {mayApprove && !blocked && (
           <label className="form-label wf-override">
-            <span>Reason for paying less than the eligible {money(mostPayable)} (the claimant is told)</span>
+            <span>
+              {partialPayout
+                ? "Reason for paying less than the eligible " + money(mostPayable) + " (the claimant is told)"
+                : "Reason for the approval (kept with the decision)"}
+            </span>
             <textarea
               className="input"
               rows={2}
               maxLength={500}
               value={decisionReason}
               onChange={(e) => setDecisionReason(e.target.value)}
-              placeholder="e.g. Funeral costs already paid by the employer scheme"
+              placeholder={partialPayout ? "e.g. Funeral costs already paid by the employer scheme" : "e.g. Cover confirmed on the event date; payee verified"}
             />
           </label>
         )}
@@ -1603,12 +1707,14 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
                 (softFailed.length > 0 && !overrideReason.trim()) ||
                 (missingEvidence.length > 0 && !evidenceReason.trim()) ||
                 (breakGlass && !fourEyesReason.trim()) ||
-                (partialPayout && !decisionReason.trim()) ||
+                decisionReason.trim().length < 5 ||
                 (needsExclusionNote && exclusionNote.trim().length < 5)
               }
               title={
                 blocked ||
-                (softFailed.length > 0 && !overrideReason.trim()
+                (decisionReason.trim().length < 5
+                  ? "Give the reason for the approval first (at least 5 characters)"
+                  : softFailed.length > 0 && !overrideReason.trim()
                   ? "Enter the reason for approving first"
                   : missingEvidence.length > 0 && !evidenceReason.trim()
                     ? "Enter the reason for approving without the required evidence first"
@@ -1767,6 +1873,23 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
         <p className="form-error" role="alert">
           {approveError}
         </p>
+      )}
+      {/* NS-SH10-003: beyond the approver's limit, the claim is referred up with the authority it needs. */}
+      {c.referredLimit != null && (
+        <p className="notice" role="status">
+          Referred to a higher authority: needs approval authority of at least {money(c.referredLimit)}
+          {c.referralNote ? " · " + c.referralNote : ""}.
+        </p>
+      )}
+      {can("refer-up") && holds(profile, "APPROVE_CLAIM") && approveError.includes("refer it up") && (
+        <div className="detail-actions">
+          <ReasonAction
+            label="Refer to a higher authority"
+            busy={busy}
+            placeholder="Why it is referred, e.g. above my approval limit"
+            onConfirm={(reason) => call("/refer-up", { method: "POST", body: { reason } }, c.id + " is referred up.")}
+          />
+        </div>
       )}
       {c.status === "Recommended" && assessedByMe && (
         <p className="muted small">
@@ -2110,6 +2233,14 @@ export function ClaimLodgeForm({ policies = [], onSave, onCancel, submitLabel = 
                 </option>
               ))}
             </select>
+          </label>
+        )}
+        {staff && (
+          <label className="form-label full">
+            <span>
+              <input type="checkbox" name="notifyOnly" value="yes" /> Record as a notification only: register it once
+              the notification is confirmed (no checks or reserve until then)
+            </span>
           </label>
         )}
         <label className="form-label full">

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Check, HandCoins, ShieldAlert } from "lucide-react";
 import { request } from "./api";
 import { Badge, Button, DataTable, Drawer, ErrorNote, Field, FormGrid, Panel, can, pula, useAction, useResource, when } from "./ui/workspace";
+import { CURRENCY } from "./data";
 
 // Group billing and membership pieces (GL04/GL05): held census rows and their review, member cover history,
 // supplementary adjustments on an invoice, the sponsor account (lump-sum payments, held money, exceptions, arrears
@@ -263,7 +264,7 @@ export function SponsorAccountPanel({ session, notify, profile, scheme, onChange
           <Field label="Payer reference" hint="The same reference again returns the payment already taken.">
             <input className="input" value={form.reference} maxLength={80} onChange={(e) => setForm({ ...form, reference: e.target.value })} required />
           </Field>
-          <Field label="Amount (BWP)">
+          <Field label={"Amount (" + CURRENCY + ")"}>
             <input className="input" type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
           </Field>
           <Field label="Allocation rule" hint="Anything that cannot be allocated is held, never applied to cover.">

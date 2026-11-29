@@ -1,0 +1,63 @@
+# NS-SH11-007 / NS-NFR-005: security scanning in CI, beside the build workflow (ci-cd.yml).
+# - CodeQL static analysis of the JavaScript/JSX code, on every pull request and weekly.
+# - npm audit: fails on a known high-severity vulnerability in a production dependency.
+# - Dependency review: a pull request that adds a vulnerable dependency fails.
+# - SBOM (NS-NFR-008): the npm dependency tree as a CycloneDX bill of materials, kept as a build artifact.
+name: Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    name: CodeQL (JavaScript)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript
+          queries: security-and-quality
+      - uses: github/codeql-action/analyze@v4
+
+  npm-audit:
+    name: npm audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: CycloneDX bill of materials
+        run: npm sbom --sbom-format cyclonedx --omit=dev > sbom.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nsure-fe-sbom
+          path: sbom.json
+          retention-days: 90
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high

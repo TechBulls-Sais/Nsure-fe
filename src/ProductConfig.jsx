@@ -24,12 +24,13 @@ import { StepReveal, BorderBeam } from "./ui/animated";
 import { can } from "./ui/workspace";
 import { request } from "./api";
 import { ConfigStatus, ImportPackageButton, ReleaseDrawer } from "./configuration/ProductRelease";
+import { CURRENCY } from "./data";
 
 const base = {
   name: "",
   code: "",
   domain: "Individual Life",
-  currency: "BWP",
+  currency: CURRENCY,
   description: "",
   effective: "2026-10-01",
   minAge: 18,
@@ -76,7 +77,7 @@ function Field({ label, children, hint }) {
 function Status({ value }) {
   return <ConfigStatus value={value} />;
 }
-const amount = (v, c = "BWP") => c + " " + Number(v).toLocaleString("en-GB");
+const amount = (v, c = CURRENCY) => c + " " + Number(v).toLocaleString("en-GB");
 
 export default function ProductConfig({ session, products = [], profile, records, setRecords, notify, onSaveRecord }) {
   // The typed rule catalogue (NS-SH02-001/005): type, unit, range or values, and the owner of each rule.
@@ -614,7 +615,7 @@ export default function ProductConfig({ session, products = [], profile, records
                       value={editing.currency}
                       onChange={(e) => update("currency", e.target.value)}
                     >
-                      <option>BWP</option>
+                      <option>{CURRENCY}</option>
                       <option>ZAR</option>
                       <option>USD</option>
                     </Select>

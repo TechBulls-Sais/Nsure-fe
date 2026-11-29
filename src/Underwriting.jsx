@@ -19,6 +19,7 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import { CURRENCY } from "./data";
 
 // IL02 individual underwriting: every submitted application has a case. The rules accept a case inside every limit;
 // the rest are referred here for evidence and a decision within the underwriter's authority.
@@ -1085,13 +1086,13 @@ function Rules({ session, notify, profile }) {
             <Field label="Maximum entry age">
               <input type="number" min="0" max="120" value={form.maxEntryAge} onChange={set("maxEntryAge")} required />
             </Field>
-            <Field label="Automatic acceptance up to (BWP)">
+            <Field label={"Automatic acceptance up to (" + CURRENCY + ")"}>
               <input type="number" min="1" step="0.01" value={form.autoMaxSumAssured} onChange={set("autoMaxSumAssured")} required />
             </Field>
-            <Field label="Medical evidence above (BWP)">
+            <Field label={"Medical evidence above (" + CURRENCY + ")"}>
               <input type="number" min="1" step="0.01" value={form.medicalEvidenceAbove} onChange={set("medicalEvidenceAbove")} required />
             </Field>
-            <Field label="Aggregate exposure limit (BWP)" full>
+            <Field label={"Aggregate exposure limit (" + CURRENCY + ")"} full>
               <input type="number" min="1" step="0.01" value={form.aggregateExposureLimit} onChange={set("aggregateExposureLimit")} required />
             </Field>
             <Field label="Refer when disclosed" full>
@@ -1208,7 +1209,7 @@ function Authorities({ session, notify, profile }) {
       {form && (
         <Drawer title={"Authority of " + form.role} onClose={() => setForm(null)}>
           <FormGrid submitLabel="Save" busy={save.busy} error={save.error} onSubmit={submit}>
-            <Field label="May decide up to (BWP total cover)" hint="Leave blank for no limit" full>
+            <Field label={"May decide up to (" + CURRENCY + " total cover)"} hint="Leave blank for no limit" full>
               <input
                 type="number"
                 min="1"

@@ -21,6 +21,7 @@ import {
   when,
 } from "./ui/workspace";
 import "./reinsurance.css";
+import { CURRENCY } from "./data";
 
 // SH07 reinsurance: treaties (drafted, then approved by someone else), automatic cessions on premium received under
 // an approved treaty, claim recoveries kept apart from the customer payout, and monthly bordereaux.
@@ -227,10 +228,10 @@ function Treaties({ session, notify, profile, resource }) {
             </Field>
             {form.treatyType === "EXCESS_OF_LOSS" ? (
               <>
-                <Field label="Priority per claim (BWP)" hint="Applies to the insurer's retained claim">
+                <Field label={"Priority per claim (" + CURRENCY + ")"} hint="Applies to the insurer's retained claim">
                   <input type="number" min="0.01" step="0.01" required value={form.xlPriority} onChange={(e) => setForm({ ...form, xlPriority: e.target.value })} />
                 </Field>
-                <Field label="Limit per claim (BWP)">
+                <Field label={"Limit per claim (" + CURRENCY + ")"}>
                   <input type="number" min="0.01" step="0.01" required value={form.xlLimit} onChange={(e) => setForm({ ...form, xlLimit: e.target.value })} />
                 </Field>
               </>
@@ -247,7 +248,7 @@ function Treaties({ session, notify, profile, resource }) {
                 />
               </Field>
             ) : (
-              <Field label="Retention (BWP sum assured)">
+              <Field label={"Retention (" + CURRENCY + " sum assured)"}>
                 <input
                   type="number"
                   min="0.01"
@@ -282,7 +283,7 @@ function Treaties({ session, notify, profile, resource }) {
             <Field label="Participants (one per line: reinsurer, share %; first is lead)" full hint="Shares must add up to exactly 100. Leave empty for the reinsurer above at 100%.">
               <textarea rows={3} value={form.participantsText} onChange={(e) => setForm({ ...form, participantsText: e.target.value })} />
             </Field>
-            <Field label="Capacity per life (BWP ceded, optional)" hint="Above it the excess is referred for facultative placement">
+            <Field label={"Capacity per life (" + CURRENCY + " ceded, optional)"} hint="Above it the excess is referred for facultative placement">
               <input type="number" min="0.01" step="0.01" value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} />
             </Field>
             <Field label="Effective from">
@@ -328,11 +329,11 @@ function Treaties({ session, notify, profile, resource }) {
               </Field>
             )}
             {amending.treatyType === "SURPLUS" && (
-              <Field label="New retention (BWP)">
+              <Field label={"New retention (" + CURRENCY + ")"}>
                 <input type="number" min="0.01" step="0.01" value={amending.retention} onChange={(e) => setAmending({ ...amending, retention: e.target.value })} />
               </Field>
             )}
-            <Field label="Capacity per life (BWP)">
+            <Field label={"Capacity per life (" + CURRENCY + ")"}>
               <input type="number" min="0.01" step="0.01" value={amending.capacity} onChange={(e) => setAmending({ ...amending, capacity: e.target.value })} />
             </Field>
             <Field label="Reinsurance commission (%)">
@@ -702,7 +703,7 @@ function RecoveryDrawer({ session, profile, open, form, setForm, receive, action
           error={action.error}
           onSubmit={() => run("/resolve-dispute", { note: step.note, agreedAmount: step.agreedAmount }, "Dispute resolved")}
         >
-          <Field label="Agreed recovery (BWP)">
+          <Field label={"Agreed recovery (" + CURRENCY + ")"}>
             <input type="number" min="0" step="0.01" value={step.agreedAmount} onChange={(e) => setStep({ ...step, agreedAmount: e.target.value })} />
           </Field>
           <Field label="How it was settled" full>
@@ -717,7 +718,7 @@ function RecoveryDrawer({ session, profile, open, form, setForm, receive, action
           error={action.error}
           onSubmit={() => run("/write-off", { amount: step.amount, reason: step.reason }, "Write-off sent for approval")}
         >
-          <Field label="Amount to write off (BWP)">
+          <Field label={"Amount to write off (" + CURRENCY + ")"}>
             <input type="number" min="0.01" step="0.01" value={step.amount} onChange={(e) => setStep({ ...step, amount: e.target.value })} />
           </Field>
           <Field label="Why it will not be recovered" full>
@@ -727,7 +728,7 @@ function RecoveryDrawer({ session, profile, open, form, setForm, receive, action
       )}
       {expected && open.stage === "NONE" && !step && manage && (
         <FormGrid submitLabel="Record receipt" busy={action.busy} error={action.error} onSubmit={receive}>
-          <Field label="Amount received (BWP)">
+          <Field label={"Amount received (" + CURRENCY + ")"}>
             <input type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
           </Field>
           <Field label="Reinsurer's payment reference">
@@ -881,7 +882,7 @@ function FacultativeQueue({ session, notify, profile, resource, onChange }) {
             <Field label="Reinsurer">
               <input required maxLength={150} value={offer.reinsurer} onChange={(e) => setOffer({ ...offer, reinsurer: e.target.value })} />
             </Field>
-            <Field label="Sum offered (BWP)">
+            <Field label={"Sum offered (" + CURRENCY + ")"}>
               <input type="number" min="0.01" step="0.01" required value={offer.offeredSum} onChange={(e) => setOffer({ ...offer, offeredSum: e.target.value })} />
             </Field>
           </FormGrid>
@@ -902,7 +903,7 @@ function FacultativeQueue({ session, notify, profile, resource, onChange }) {
             </Field>
             {decision.outcome === "ACCEPTED" && (
               <>
-                <Field label="Accepted sum (BWP)">
+                <Field label={"Accepted sum (" + CURRENCY + ")"}>
                   <input
                     type="number"
                     min="0.01"
@@ -1117,7 +1118,7 @@ function Bordereaux({ session, notify, profile, treaties, onChange }) {
               </Field>
             )}
             {step.kind === "settle" && (
-              <Field label="Amount settled (BWP)">
+              <Field label={"Amount settled (" + CURRENCY + ")"}>
                 <input type="number" step="0.01" required value={step.amount} onChange={(e) => setStep({ ...step, amount: e.target.value })} />
               </Field>
             )}

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Download, FileUp, Plus, Send } from "lucide-react";
-import { request } from "./api";
+import { fetchFile, request, uploadFile } from "./api";
 import { Badge, Button, DataTable, Drawer, ErrorNote, Field, FormGrid, Heading, Panel, Stat, pula, useAction, useResource, when } from "./ui/workspace";
 
 // The agent, employer and lender portals: each login sees only the one partner it is tied to.
@@ -198,6 +198,31 @@ export default function PartnerPortal({ session, notify }) {
                 },
                 { key: "dueDate", label: "Due" },
                 { key: "reminderCount", label: "Reminders", align: "right", render: (r) => r.reminderCount || "—" },
+                {
+                  key: "file",
+                  label: "",
+                  render: (r) =>
+                    r.status === "REQUESTED" ? (
+                      <label className="btn btn-secondary">
+                        Send file
+                        <input
+                          type="file"
+                          hidden
+                          accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!file) return;
+                            const done = await action.run(
+                              () => uploadFile(session, "/ops/portal/applications/" + encodeURIComponent(r.applicationRef) + "/evidence?evidenceId=" + r.id, file),
+                              "File received. It is checked before it counts as evidence.",
+                            );
+                            if (done) portal.reload();
+                          }}
+                        />
+                      </label>
+                    ) : null,
+                },
               ]}
             />
           </Panel>
@@ -379,6 +404,17 @@ export default function PartnerPortal({ session, notify }) {
             { key: "createdAt", label: "Sent", render: (r) => when(r.createdAt) },
             { key: "status", label: "Status", render: (r) => <Badge tone={r.status === "DONE" ? "green" : "amber"}>{r.status === "DONE" ? "Completed" : "Received"}</Badge> },
             { key: "handledNote", label: "Answer", render: (r) => r.result || r.handledNote || "—" },
+            {
+              key: "file",
+              label: "",
+              // NS-UX-002: the employer downloads the outcome of every row of its census batch.
+              render: (r) =>
+                ["CENSUS", "JOINER_LEAVER"].includes(r.requestType) && r.resultRef ? (
+                  <Button variant="ghost" icon={Download} onClick={() => downloadResults(session, r.resultRef, action)}>
+                    Results file
+                  </Button>
+                ) : null,
+            },
           ]}
         />
       </Panel>
@@ -618,4 +654,17 @@ export default function PartnerPortal({ session, notify }) {
       )}
     </>
   );
+}
+
+/** NS-UX-002: saves the results file of one of the employer's own census batches. */
+async function downloadResults(session, batchRef, action) {
+  await action.run(async () => {
+    const blob = await fetchFile(session, "/ops/portal/census-batches/" + encodeURIComponent(batchRef) + "/results.csv");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "census-" + batchRef + "-results.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 500);
+    return true;
+  });
 }

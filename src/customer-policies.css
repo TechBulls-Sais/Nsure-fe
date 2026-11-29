@@ -388,3 +388,10 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* NS-UX-005: the record a message linked to, highlighted when the portal opens on it. */
+.is-linked {
+  outline: 2px solid var(--brand, #4e6c39);
+  outline-offset: 3px;
+  border-radius: 10px;
+}

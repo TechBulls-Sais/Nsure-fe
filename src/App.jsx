@@ -125,7 +125,7 @@ const Icons = {
   Wallet,
   X,
 };
-import { money, initials } from "./data";
+import { money, initials, CURRENCY } from "./data";
 import ProductConfig from "./ProductConfig";
 import RateTables from "./RateTables";
 import { closeSession, fetchFile, openSession, request, setUnauthorizedHandler, uploadFile, verifySignInCode } from "./api";
@@ -148,6 +148,8 @@ import Operations, { ClaimPayouts } from "./Operations";
 import Communications from "./Communications";
 import ServiceDesk from "./ServiceDesk";
 import IntegrationMonitor from "./IntegrationMonitor";
+import Compliance from "./Compliance";
+import Migration from "./Migration";
 import ManagementReports from "./ManagementReports";
 import { can, DataTable, Tabs, ThemeSwitch, when } from "./ui/workspace";
 import PaymentTransactions from "./PaymentTransactions";
@@ -257,10 +259,14 @@ const navGroups = [
     items: [
       ["access", "Access", "ShieldCheck"],
       ["controls", "Controls", "SlidersHorizontal"],
+      ["compliance", "Compliance", "ShieldCheck"],
+      ["migration", "Migration", "Table2"],
     ],
   },
 ];
 const NAV_OPEN_KEY = "nsure-nav-open";
+/** §09-APPLICATION: states an application can still be issued from (Issued, Declined, Withdrawn, Expired are final). */
+const OPEN_APPLICATION = ["Draft", "Under review", "Evidence needed", "Offered", "Postponed", "Ready to issue"];
 function Icon({ name, small = false, ...props }) {
   const C = Icons[name] || Icons.Circle;
   return (
@@ -1369,7 +1375,7 @@ export default function App() {
         <div className="dashboard-grid">
           <Panel
             title="A little growth, every month"
-            subtitle="Premium collections · BWP millions"
+            subtitle={"Premium collections · " + CURRENCY + " millions"}
             action={
               <Select
                 className="select small-select"
@@ -1595,8 +1601,13 @@ export default function App() {
           "Draft",
           "Under review",
           "Evidence needed",
+          "Offered",
+          "Postponed",
           "Ready to issue",
           "Issued",
+          "Declined",
+          "Withdrawn",
+          "Expired",
         ],
       },
       policies: {
@@ -1943,7 +1954,7 @@ export default function App() {
               </div>
               <div className="detail-item">
                 <small>Currency</small>
-                <strong>Botswana pula (BWP)</strong>
+                <strong>{CURRENCY}</strong>
               </div>
             </div>
           </Panel>
@@ -2380,6 +2391,10 @@ export default function App() {
             <Communications session={session} notify={notify} profile={profile} />
           ) : view === "integration" ? (
             <IntegrationMonitor session={session} notify={notify} profile={profile} />
+          ) : view === "compliance" ? (
+            <Compliance session={session} notify={notify} profile={profile} />
+          ) : view === "migration" ? (
+            <Migration session={session} notify={notify} profile={profile} />
           ) : view === "configuration" ? (
             <ConfigReleases session={session} notify={notify} profile={profile} products={products} />
           ) : view === "access" ? (
@@ -2554,15 +2569,17 @@ export default function App() {
               onCancel={close}
               onSave={async (data) => {
                 try {
-                  const created = await request(session, "/portfolio/claims", {
+                  const created = await request(session, data.notifyOnly ? "/portfolio/claims/notifications" : "/portfolio/claims", {
                     method: "POST",
-                    body: data,
+                    body: { ...data, notifyOnly: undefined },
                   });
                   setClaims((c) => [created.data, ...c]);
                   go("claims");
                   setModal({ type: "detail", entity: "claim", record: created.data });
                   notify(
-                    created.data.status === "Approved"
+                    created.data.status === "Notified"
+                      ? created.data.id + " is recorded as a notification; register it once confirmed."
+                      : created.data.status === "Approved"
                       ? created.data.id + " passed every check and is approved straight through."
                       : created.data.id + " is lodged and sent for review.",
                   );
@@ -2973,8 +2990,8 @@ function ApplicationForm({
               <Field
                 label={
                   chosen?.coverUnit
-                    ? "Benefit per " + chosen.coverUnit + " (BWP)"
-                    : "Cover amount (BWP)"
+                    ? "Benefit per " + chosen.coverUnit + " (" + CURRENCY + ")"
+                    : "Cover amount (" + CURRENCY + ")"
                 }
               >
                 <input
@@ -3003,7 +3020,7 @@ function ApplicationForm({
               <div className="quote-summary">
                 <span>Monthly premium</span>
                 <strong>
-                  BWP {data.premium}
+                  {CURRENCY} {data.premium}
                   <small> / month</small>
                 </strong>
                 <p>
@@ -3471,7 +3488,7 @@ function defaultTier(product) {
 }
 function tierOptionLabel(tier, product) {
   const unit = product?.coverUnit ? " / " + product.coverUnit : "";
-  const price = (tier.priceIsFrom ? "from BWP " : "BWP ") + tier.premium + "/mo";
+  const price = (tier.priceIsFrom ? "from " + CURRENCY + " " : CURRENCY + " ") + tier.premium + "/mo";
   return tier.name + " · " + money(tier.cover) + unit + " · " + price;
 }
 function formatDob(value) {
@@ -3892,15 +3909,38 @@ const POI_FORMATS = {
     placeholder: "e.g. BW0123456",
     inputMode: "text",
   },
+  Registration: {
+    pattern: "\\s*([A-Za-z0-9]\\s*){5,20}",
+    title: "A company registration number is 5 to 20 letters and digits",
+    placeholder: "e.g. BW2024CO12345",
+    inputMode: "text",
+  },
 };
 
 /** The customer details staff enter on Add customer; customer self sign-up asks for exactly the same. */
 function CustomerFields({ values = {}, self = false }) {
+  const [partyKind, setPartyKind] = useState(values.partyKind || "PERSON");
   const [poiType, setPoiType] = useState(values.poiType || "Omang");
+  const organisation = partyKind === "ORGANISATION";
   const poiFormat = POI_FORMATS[poiType] || POI_FORMATS.Omang;
   return (
     <div className="field-grid">
-      <Field label="Full name" full>
+      <Field label="Party">
+        <select
+          name="partyKind"
+          className="input"
+          value={partyKind}
+          onChange={(e) => {
+            const next = e.target.value;
+            setPartyKind(next);
+            setPoiType(next === "ORGANISATION" ? "Registration" : poiType === "Registration" ? "Omang" : poiType);
+          }}
+        >
+          <option value="PERSON">Person</option>
+          <option value="ORGANISATION">Organisation</option>
+        </select>
+      </Field>
+      <Field label={organisation ? "Organisation name" : "Full name"} full>
         <input
           name="name"
           className="input"
@@ -3935,6 +3975,7 @@ function CustomerFields({ values = {}, self = false }) {
         >
           <option value="Omang">Omang</option>
           <option value="Passport">Passport</option>
+          {organisation && <option value="Registration">Company registration</option>}
         </select>
       </Field>
       <Field label="Proof of identity number">
@@ -3950,16 +3991,18 @@ function CustomerFields({ values = {}, self = false }) {
           defaultValue={values.poiNumber}
         />
       </Field>
-      <Field label="Date of birth">
-        <input
-          name="dateOfBirth"
-          className="input"
-          type="date"
-          max={new Date().toISOString().slice(0, 10)}
-          required
-          defaultValue={values.dateOfBirth}
-        />
-      </Field>
+      {!organisation && (
+        <Field label="Date of birth">
+          <input
+            name="dateOfBirth"
+            className="input"
+            type="date"
+            max={new Date().toISOString().slice(0, 10)}
+            required
+            defaultValue={values.dateOfBirth}
+          />
+        </Field>
+      )}
       <Field label={self ? "Choose a username" : "Sign-in username"}>
         <input
           name="username"
@@ -4309,6 +4352,7 @@ function Detail({
   const issuing = entity === "application" && r.status === "Ready to issue";
   const { form: issueForm, error: issueFormError } = usePolicyForm(session, issuing ? r.product : null);
   const [issueValues, setIssueValues] = useState({});
+  const [inceptionDate, setInceptionDate] = useState("");
   const missingRequired = (issueForm?.fields || []).filter(
     (f) => f.required && [undefined, null, ""].includes(issueValues[f.key]),
   );
@@ -4553,6 +4597,17 @@ function Detail({
               {issuing && (
                 <>
                   <CustomFieldInputs form={issueForm} values={issueValues} onChange={setIssueValues} />
+                  {/* §10-ISSUE: cover may be asked to start on a later date, up to the inception rule's limit. */}
+                  <label className="form-label">
+                    <span>Cover starts on (optional; empty: when the first premium is paid)</span>
+                    <input
+                      className="input"
+                      type="date"
+                      value={inceptionDate}
+                      min={new Date().toISOString().slice(0, 10)}
+                      onChange={(e) => setInceptionDate(e.target.value)}
+                    />
+                  </label>
                   {issueFormError && (
                     <p className="subtitle">Extra policy fields could not be loaded: {issueFormError}</p>
                   )}
@@ -4583,9 +4638,12 @@ function Detail({
                     onClick={() =>
                       onIssue(
                         r,
-                        issueForm?.formVersionId
-                          ? { formVersionId: issueForm.formVersionId, customAttributes: cleanValues(issueValues) }
-                          : {},
+                        {
+                          ...(issueForm?.formVersionId
+                            ? { formVersionId: issueForm.formVersionId, customAttributes: cleanValues(issueValues) }
+                            : {}),
+                          ...(inceptionDate ? { requestedInceptionDate: inceptionDate } : {}),
+                        },
                       )
                     }
                   >
@@ -4602,6 +4660,30 @@ function Detail({
                     Open underwriting
                   </Button>
                 )}
+                {entity === "application" &&
+                  OPEN_APPLICATION.includes(r.status) &&
+                  can(profile, "UPDATE_APPLICATION") &&
+                  onApplicationUpdated && (
+                    // §09-APPLICATION: a withdrawal is a reasoned, final outcome.
+                    <ReasonAction
+                      label="Withdraw application"
+                      placeholder="Why it is withdrawn, e.g. the applicant bought cover elsewhere (at least 5 characters)"
+                      onConfirm={async (reason) => {
+                        try {
+                          const result = await request(session, "/portfolio/applications/" + r.id, {
+                            method: "PUT",
+                            version: r.version,
+                            body: { status: "Withdrawn", reason },
+                          });
+                          onApplicationUpdated(result.data);
+                          notify(r.id + " is withdrawn.");
+                        } catch (error) {
+                          notify(error.message, "error");
+                          return false;
+                        }
+                      }}
+                    />
+                  )}
                 {entity === "policy" && (
                   <Button
                     variant="secondary"
@@ -4724,6 +4806,8 @@ function CustomerDocuments({ session, customer, policies, notify, canUpload = fa
               <small>
                 {d.fileName} · sent {String(d.uploadedAt || "").slice(0, 10)} by {d.uploadedBy}
               </small>
+              {/* §09-DOCUMENT: a newer copy supersedes an earlier one, which stays on record. */}
+              {d.state === "SUPERSEDED" && <small className="muted">Superseded: {d.note}</small>}
             </div>
             {d.id ? (
               <Button variant="secondary" icon="Eye" onClick={() => open(d)}>

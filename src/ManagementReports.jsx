@@ -19,6 +19,7 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import { CURRENCY } from "./data";
 
 // SH13 management dashboard: Individual and Group business reported separately, plus shared services, filtered by
 // period, product, channel and scheme. Every figure links to its metric dictionary entry and drills through to its
@@ -31,7 +32,7 @@ const DIMENSION = { PERIOD: "period", PRODUCT: "product", CHANNEL: "channel", SC
 const format = (metric) =>
   metric.value == null
     ? "—"
-    : metric.unit === "BWP"
+    : metric.unit === CURRENCY
       ? pula(metric.value)
       : metric.unit === "PERCENT"
         ? Number(metric.value).toFixed(1) + "%"
@@ -166,10 +167,12 @@ export default function ManagementReports({ session, notify }) {
           ["GROUP", "Group schemes"],
           ["SHARED", "Shared services"],
           ["EXPORTS", "Export log"],
+          ["CATALOGUE", "Report catalogue"],
         ]}
       />
       {domain === "EXPORTS" && <ExportLog session={session} />}
-      {domain !== "EXPORTS" && report.loading && !report.data && (
+      {domain === "CATALOGUE" && <Catalogue session={session} notify={notify} />}
+      {!(["EXPORTS", "CATALOGUE"].includes(domain)) && report.loading && !report.data && (
         <Panel title={<Skeleton width={180} height={16} />}>
           <div className="stat-grid">
             {[0, 1, 2, 3].map((i) => (
@@ -178,7 +181,7 @@ export default function ManagementReports({ session, notify }) {
           </div>
         </Panel>
       )}
-      {domain !== "EXPORTS" && report.data && sections.length === 0 && (
+      {!(["EXPORTS", "CATALOGUE"].includes(domain)) && report.data && sections.length === 0 && (
         <Empty text="Nothing to report" detail="No section covers this business line yet; choose Everything to see all sections." />
       )}
       {domain !== "EXPORTS" &&
@@ -303,7 +306,16 @@ function Reconciliation({ lines }) {
               { key: "eventType", label: "Event" },
               { key: "sourceRef", label: "Reference" },
               { key: "amount", label: "Amount", align: "right", render: (i) => (i.amount == null ? "—" : pula(i.amount)) },
-              { key: "state", label: "State", render: (i) => <Badge>{i.state.toLowerCase()}</Badge> },
+              {
+                key: "state",
+                label: "State",
+                // NS-SH13-004: provisional until the subledger has posted it.
+                render: (i) => (
+                  <>
+                    <Badge>{i.state.toLowerCase()}</Badge> {i.provisional && <Badge tone="amber">provisional</Badge>}
+                  </>
+                ),
+              },
               { key: "reason", label: "Why it is not posted" },
             ]}
           />
@@ -426,5 +438,41 @@ function ExportLog({ session }) {
         ]}
       />
     </Panel>
+  );
+}
+
+// SH13 workspace: report definitions and their stored runs (scheduled daily at 06:00 or run on demand).
+function Catalogue({ session, notify }) {
+  const defs = useResource(session, "/reports/catalogue", []);
+  const runs = useResource(session, "/reports/runs", []);
+  const action = useAction(notify);
+  const run = async (code) => {
+    const r = await action.run(() => request(session, "/reports/catalogue/" + code + "/run", { method: "POST" }), code + " run and stored");
+    if (r) { defs.reload(); runs.reload(); }
+  };
+  return (
+    <>
+      <Panel title="Report catalogue" subtitle="Each definition names its sections, filter, frequency and owner; every run keeps its snapshot and checksum.">
+        <ErrorNote error={defs.error || action.error} />
+        <DataTable rows={defs.data} loading={defs.loading} rowKey={(d) => d.code} columns={[
+          { key: "code", label: "Report", render: (d) => d.name + " (" + d.code + ")" },
+          { key: "frequency", label: "Frequency" },
+          { key: "sections", label: "Sections", render: (d) => d.sections.join(", ") },
+          { key: "owner", label: "Owner" },
+          { key: "lastRun", label: "Last run", render: (d) => (d.lastRun ? when(d.lastRun.runAt) : "—") },
+          { key: "run", label: "", render: (d) => <Button variant="secondary" busy={action.busy} onClick={() => run(d.code)}>Run now</Button> },
+        ]} />
+      </Panel>
+      <Panel title="Report runs">
+        <DataTable rows={runs.data} loading={runs.loading} rowKey={(r) => r.runRef} columns={[
+          { key: "runRef", label: "Run" },
+          { key: "definitionCode", label: "Report" },
+          { key: "runTrigger", label: "Trigger" },
+          { key: "asOf", label: "As of" },
+          { key: "status", label: "Status", render: (r) => <Badge tone={r.status === "FAILED" ? "red" : "green"}>{r.status}</Badge> },
+          { key: "checksum", label: "Checksum", render: (r) => String(r.checksum).slice(0, 16) + "…" },
+        ]} />
+      </Panel>
+    </>
   );
 }

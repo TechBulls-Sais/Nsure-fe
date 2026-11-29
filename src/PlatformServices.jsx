@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Download, Plus, Send, Sparkles } from "lucide-react";
 import { request } from "./api";
+import { ReasonAction } from "./Workflow";
 import {
   Badge,
   Button,
@@ -159,6 +160,14 @@ function Wordings({ session, notify, profile }) {
       rows.reload();
     }
   };
+  const reject = async (r, reason) => {
+    const done = await action.run(
+      () => request(session, "/platform/wordings/" + r.ref + "/versions/" + r.version + "/rejection", { method: "POST", body: { reason } }),
+      "Wording rejected",
+    );
+    if (done) rows.reload();
+    return Boolean(done);
+  };
   const approve = async (r) => {
     const done = await action.run(
       () => request(session, "/platform/wordings/" + r.ref + "/versions/" + r.version + "/approval", { method: "POST" }),
@@ -173,7 +182,7 @@ function Wordings({ session, notify, profile }) {
         subtitle="Each clause is versioned. A new version applies only once someone other than its author approves it, and issued documents keep the version they were issued with."
         action={
           can(profile, "UPDATE_PRODUCT") && (
-            <Button icon={Plus} onClick={() => setForm({ product: (products.data || [])[0]?.name || "", clauseType: "BENEFIT", title: "", body: "" })}>
+            <Button icon={Plus} onClick={() => setForm({ product: (products.data || [])[0]?.name || "", clauseType: "BENEFIT", title: "", body: "", jurisdiction: "BW", language: "en", effectiveFrom: "" })}>
               New clause
             </Button>
           )
@@ -187,11 +196,23 @@ function Wordings({ session, notify, profile }) {
           searchPlaceholder="Search wording…"
           columns={[
             { key: "ref", label: "Clause", render: (r) => r.ref + " v" + r.version },
-            { key: "product", label: "Product" },
+            { key: "product", label: "Applies to", render: (r) => [r.product, r.jurisdiction, r.language].filter(Boolean).join(" · ") },
             { key: "clauseType", label: "Type", render: (r) => r.clauseType.charAt(0) + r.clauseType.slice(1).toLowerCase() },
             { key: "title", label: "Title" },
             { key: "body", label: "Wording" },
-            { key: "status", label: "Status", render: (r) => <Badge tone={r.status === "APPROVED" ? "green" : r.status === "DRAFT" ? "amber" : undefined}>{r.status.charAt(0) + r.status.slice(1).toLowerCase()}</Badge> },
+            {
+              key: "status",
+              label: "Status",
+              render: (r) => (
+                <>
+                  <Badge tone={r.status === "APPROVED" ? "green" : r.status === "DRAFT" || r.status === "SCHEDULED" ? "amber" : undefined}>
+                    {r.status.charAt(0) + r.status.slice(1).toLowerCase()}
+                  </Badge>
+                  {r.effectiveFrom && <small className="ws-hint">from {r.effectiveFrom}</small>}
+                  {r.decisionNote && <small className="ws-hint">{r.decisionNote}</small>}
+                </>
+              ),
+            },
             {
               key: "act",
               label: "",
@@ -202,9 +223,14 @@ function Wordings({ session, notify, profile }) {
                       Approve
                     </Button>
                   )}
+                  {r.status === "DRAFT" && can(profile, "ACTIVATE_PRODUCT") && r.createdBy !== me && (
+                    <ReasonAction label="Reject" placeholder="Why the draft is turned down" onConfirm={(reason) => reject(r, reason)} />
+                  )}
                   {r.status === "DRAFT" && r.createdBy === me && <small className="ws-hint">Needs another approver</small>}
                   {r.status === "APPROVED" && can(profile, "UPDATE_PRODUCT") && (
-                    <Button variant="secondary" onClick={() => setForm({ ref: r.ref, product: r.product, clauseType: r.clauseType, title: r.title, body: r.body })}>
+                    <Button variant="secondary" onClick={() =>
+                        setForm({ ref: r.ref, product: r.product, clauseType: r.clauseType, title: r.title, body: r.body, jurisdiction: r.jurisdiction || "BW", language: r.language || "en", effectiveFrom: "" })
+                      }>
                       New version
                     </Button>
                   )}
@@ -232,8 +258,19 @@ function Wordings({ session, notify, profile }) {
                 <option value="EXCLUSION">Exclusion</option>
                 <option value="CONDITION">Condition</option>
                 <option value="ENDORSEMENT">Endorsement</option>
+                <option value="POLICY_WORDING">Policy wording</option>
+                <option value="CLAUSE">Clause</option>
                 <option value="DISCLOSURE">Disclosure</option>
               </select>
+            </Field>
+            <Field label="Jurisdiction" hint="Country code, e.g. BW">
+              <input value={form.jurisdiction || ""} onChange={set("jurisdiction")} maxLength={3} />
+            </Field>
+            <Field label="Language" hint="e.g. en or tn">
+              <input value={form.language || ""} onChange={set("language")} maxLength={5} />
+            </Field>
+            <Field label="Takes effect on" hint="Empty: the day it is approved. A later date waits as Scheduled.">
+              <input type="date" value={form.effectiveFrom || ""} onChange={set("effectiveFrom")} />
             </Field>
             <Field label="Title" full>
               <input value={form.title} onChange={set("title")} required />
@@ -287,7 +324,7 @@ function Extracts({ session, notify, profile }) {
         subtitle="Each run is recorded with its record count, control total and checksum, so the file received can be reconciled to the run."
         action={
           <div className="ws-row-actions">
-            {["POLICIES", "PREMIUMS", "CLAIMS"].map((t) => (
+            {["POLICIES", "PREMIUMS", "CLAIMS", "COMMISSIONS", "REINSURANCE"].map((t) => (
               <Button key={t} variant="secondary" icon={Download} busy={action.busy} onClick={() => run(t)}>
                 {t.charAt(0) + t.slice(1).toLowerCase()}
               </Button>
@@ -304,14 +341,17 @@ function Extracts({ session, notify, profile }) {
           columns={[
             { key: "ref", label: "Run" },
             { key: "extractType", label: "Extract", render: (r) => r.extractType.charAt(0) + r.extractType.slice(1).toLowerCase() },
+            { key: "schemaVersion", label: "Schema", render: (r) => r.schemaVersion || "—" },
             { key: "asOf", label: "As of" },
             { key: "recordCount", label: "Records", align: "right" },
             { key: "controlTotal", label: "Control total", align: "right", render: (r) => pula(r.controlTotal) },
             { key: "checksum", label: "Checksum", render: (r) => <span className="ws-mono">{r.checksum.slice(0, 16)}…</span> },
+            { key: "correctsRef", label: "Corrects", render: (r) => (r.correctsRef ? r.correctsRef + ": " + r.correctionReason : "—") },
             { key: "runBy", label: "By", render: (r) => r.runBy + " · " + when(r.runAt) },
           ]}
         />
       </Panel>
+      <ActuarialResults session={session} notify={notify} profile={profile} />
       <Panel
         title="Metric dictionary"
         subtitle="Every dashboard figure is defined here: numerator and denominator, event or accounting date, window, exclusions, currency and owner. A change is a new version that applies once someone else approves it; persistency and the claims ratio need actuarial approval."
@@ -842,5 +882,94 @@ function ScopeCoverage({ session, notify, profile }) {
         </Drawer>
       )}
     </>
+  );
+}
+
+// NS-SH08-007: approved actuarial and valuation results come back through a controlled, second-person import.
+function ActuarialResults({ session, notify, profile }) {
+  const list = useResource(session, "/platform/actuarial-results", []);
+  const action = useAction(notify);
+  const [form, setForm] = useState(null);
+  const me = session?.username;
+  const submit = async () => {
+    const lines = form.lines.trim().split(/\r?\n/).filter(Boolean).map((l) => {
+      const [product, measure, amount] = l.split(",").map((x) => x.trim());
+      return { product, measure, amount };
+    });
+    const body = { extractRef: form.extractRef, resultType: form.resultType, valuationDate: form.valuationDate, basis: form.basis, controlTotal: form.controlTotal, lines };
+    const done = await action.run(() => request(session, "/platform/actuarial-results", { method: "POST", body }), "Results submitted; someone else approves them");
+    if (done) {
+      setForm(null);
+      list.reload();
+    }
+  };
+  const decide = async (r, approve) => {
+    const note = window.prompt(approve ? "Approval note" : "Why are the results rejected?");
+    if (!note) return;
+    const done = await action.run(() => request(session, "/platform/actuarial-results/" + r.ref + "/decision", { method: "POST", body: { approve, note } }), r.ref + (approve ? " approved" : " rejected"));
+    if (done) list.reload();
+  };
+  return (
+    <Panel
+      title="Actuarial results"
+      subtitle="Valuation results name the extract they were valued from and carry a control total; they count once someone other than the submitter approves them. Finance journals approved results under its own controls."
+      action={can(profile, "MANAGE_METRIC") ? <Button variant="secondary" onClick={() => setForm({ extractRef: "", resultType: "RESERVES", valuationDate: "", basis: "", controlTotal: "", lines: "Term Life,BEL,0" })}>Submit results</Button> : null}
+    >
+      <ErrorNote error={list.error} />
+      <DataTable
+        rows={list.data}
+        loading={list.loading}
+        rowKey={(r) => r.ref}
+        empty="No actuarial results imported"
+        columns={[
+          { key: "ref", label: "Results", render: (r) => <span className="ws-mono">{r.ref}</span> },
+          { key: "resultType", label: "Type" },
+          { key: "valuationDate", label: "Valuation date" },
+          { key: "extractRef", label: "From extract" },
+          { key: "lineCount", label: "Lines", align: "right" },
+          { key: "controlTotal", label: "Total", align: "right", render: (r) => pula(r.controlTotal) },
+          { key: "status", label: "Status", render: (r) => <Badge tone={r.status === "APPROVED" ? "green" : r.status === "REJECTED" ? "red" : "amber"}>{r.status}</Badge> },
+          {
+            key: "decide",
+            label: "",
+            render: (r) =>
+              r.status === "SUBMITTED" && can(profile, "APPROVE_METRIC") && r.submittedBy !== me ? (
+                <div className="ws-row-actions">
+                  <Button variant="secondary" busy={action.busy} onClick={() => decide(r, true)}>Approve</Button>
+                  <Button variant="ghost" busy={action.busy} onClick={() => decide(r, false)}>Reject</Button>
+                </div>
+              ) : (
+                r.decidedBy ? "By " + r.decidedBy : "—"
+              ),
+          },
+        ]}
+      />
+      {form && (
+        <Drawer title="Submit actuarial results" description="One line per product and measure: product, measure, amount." size="lg" onClose={() => setForm(null)}>
+          <FormGrid submitLabel="Submit" busy={action.busy} error={action.error} onSubmit={submit}>
+            <Field label="Extract valued from">
+              <input value={form.extractRef} onChange={(e) => setForm({ ...form, extractRef: e.target.value })} placeholder="EXT-00001" required />
+            </Field>
+            <Field label="Result type">
+              <select value={form.resultType} onChange={(e) => setForm({ ...form, resultType: e.target.value })}>
+                {["RESERVES", "IBNR", "UNEARNED_PREMIUM", "IFRS17_CSM", "IFRS17_RA", "IFRS17_BEL", "EXPERIENCE_STUDY"].map((t) => <option key={t}>{t}</option>)}
+              </select>
+            </Field>
+            <Field label="Valuation date">
+              <input type="date" value={form.valuationDate} onChange={(e) => setForm({ ...form, valuationDate: e.target.value })} required />
+            </Field>
+            <Field label="Control total">
+              <input value={form.controlTotal} onChange={(e) => setForm({ ...form, controlTotal: e.target.value })} required />
+            </Field>
+            <Field label="Basis and model version" full>
+              <input value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value })} required />
+            </Field>
+            <Field label="Lines (product, measure, amount)" full>
+              <textarea rows={6} value={form.lines} onChange={(e) => setForm({ ...form, lines: e.target.value })} />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
+    </Panel>
   );
 }

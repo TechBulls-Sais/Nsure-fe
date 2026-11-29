@@ -20,6 +20,7 @@ import {
   when,
 } from "./ui/workspace";
 import "./group-admin.css";
+import { CURRENCY } from "./data";
 
 // Group lifecycle: scheme quotations through approval to activation, each scheme's benefits and certificates,
 // renewal, suspension and closure with their impact, and lender loan bordereaux.
@@ -373,7 +374,7 @@ function Quotes({ session, notify, profile, resource, onChange }) {
             <Field label="Salary multiple" hint="Sum assured per member when no category design is given.">
               <input type="number" min="0.01" step="0.01" value={form.salaryMultiple} onChange={set("salaryMultiple")} required />
             </Field>
-            <Field label="Free-cover limit (BWP)" hint="Needed before activation">
+            <Field label={"Free-cover limit (" + CURRENCY + ")"} hint="Needed before activation">
               <input type="number" min="0" step="0.01" value={form.freeCoverLimit} onChange={set("freeCoverLimit")} />
             </Field>
             {form.rateSource === "TABLE" && (
@@ -416,7 +417,7 @@ function Quotes({ session, notify, profile, resource, onChange }) {
                     </select>
                   </Field>
                   {c.benefitBasis === "FIXED" ? (
-                    <Field label="Fixed cover (BWP)"><input type="number" min="1" step="0.01" value={c.fixedCover} onChange={(e) => setCategory(i, "fixedCover", e.target.value)} required /></Field>
+                    <Field label={"Fixed cover (" + CURRENCY + ")"}><input type="number" min="1" step="0.01" value={c.fixedCover} onChange={(e) => setCategory(i, "fixedCover", e.target.value)} required /></Field>
                   ) : (
                     <Field label="Multiple"><input type="number" min="0.01" step="0.01" value={c.salaryMultiple} onChange={(e) => setCategory(i, "salaryMultiple", e.target.value)} required /></Field>
                   )}
@@ -1307,7 +1308,7 @@ function SchemeDetail({ session, notify, profile, schemes }) {
                   </select>
                 </Field>
                 {form.basis === "FIXED" ? (
-                  <Field label="Amount (BWP)">
+                  <Field label={"Amount (" + CURRENCY + ")"}>
                     <input type="number" min="1" step="0.01" value={form.fixedAmount} onChange={set("fixedAmount")} required />
                   </Field>
                 ) : (
@@ -1849,9 +1850,9 @@ export function ActivationWizard({ session, notify, quote: given, scheme, onClos
                   {c.benefitBasis === "SALARY_MULTIPLE" ? (
                     <Field label="Multiple"><input type="number" min="0.01" step="0.01" value={c.salaryMultiple} onChange={(e) => setCategory(i, "salaryMultiple", e.target.value)} required /></Field>
                   ) : (
-                    <Field label="Fixed cover (BWP)"><input type="number" min="1" step="0.01" value={c.fixedCover} onChange={(e) => setCategory(i, "fixedCover", e.target.value)} required /></Field>
+                    <Field label={"Fixed cover (" + CURRENCY + ")"}><input type="number" min="1" step="0.01" value={c.fixedCover} onChange={(e) => setCategory(i, "fixedCover", e.target.value)} required /></Field>
                   )}
-                  <Field label="Free cover (BWP)"><input type="number" min="0" step="0.01" value={c.freeCoverLimit} onChange={(e) => setCategory(i, "freeCoverLimit", e.target.value)} required /></Field>
+                  <Field label={"Free cover (" + CURRENCY + ")"}><input type="number" min="0" step="0.01" value={c.freeCoverLimit} onChange={(e) => setCategory(i, "freeCoverLimit", e.target.value)} required /></Field>
                   <Field label="Rate ‰ / month"><input type="number" min="0.0001" step="0.0001" value={c.ratePerMille} onChange={(e) => setCategory(i, "ratePerMille", e.target.value)} placeholder="From the quote" /></Field>
                   <Field label="Entry ages"><span className="gl-ages"><input type="number" min="0" max="100" value={c.minEntryAge} onChange={(e) => setCategory(i, "minEntryAge", e.target.value)} /> – <input type="number" min="0" max="100" value={c.maxEntryAge} onChange={(e) => setCategory(i, "maxEntryAge", e.target.value)} /></span></Field>
                   {categories.length > 1 && (

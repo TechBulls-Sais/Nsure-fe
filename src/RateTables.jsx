@@ -23,6 +23,7 @@ import {
 import { fetchFile, request } from "./api";
 import { Button, Dialog, Field, can, when } from "./ui/workspace";
 import "./rate-tables.css";
+import { CURRENCY } from "./data";
 
 // Rate tables in the demo server's format (docs/spec/03 §3, 11 §4): a table per product plan,
 // versions, and a grid of age bands down by life types across, priced per month.
@@ -38,8 +39,8 @@ const amount = (value) =>
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       });
-const pula = (value) => "BWP " + Number(value || 0).toLocaleString("en-GB");
-const pula2 = (value) => "BWP " + amount(value);
+const pula = (value) => CURRENCY + " " + Number(value || 0).toLocaleString("en-GB");
+const pula2 = (value) => CURRENCY + " " + amount(value);
 const pct = (value) =>
   value === null || value === undefined ? "—" : (Number(value) > 0 ? "+" : "") + amount(value) + "%";
 const day = (value) =>
@@ -263,7 +264,7 @@ export default function RateTables({ session, notify, profile }) {
                       ? t.lifeTypes.slice(0, 2).join(", ") + " +" + (t.lifeTypes.length - 2)
                       : t.lifeTypes.join(", ")}
                   </td>
-                  <td>{t.fromPremium != null ? "BWP " + amount(t.fromPremium) + "/mo" : "—"}</td>
+                  <td>{t.fromPremium != null ? CURRENCY + " " + amount(t.fromPremium) + "/mo" : "—"}</td>
                   <td>
                     <button
                       className="icon-btn"
@@ -282,6 +283,7 @@ export default function RateTables({ session, notify, profile }) {
           )}
         </div>
       </section>
+      <CalculationTester session={session} />
     </>
   );
 }
@@ -496,7 +498,7 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
           <p className="subtitle">
             {table.ref} · {table.productType || "Product"} · {table.plan} plan cover{" "}
             {pula(table.planCover)}
-            {table.coverUnit ? " / " + table.coverUnit : ""} · flat premium without this table BWP{" "}
+            {table.coverUnit ? " / " + table.coverUnit : ""} · flat premium without this table {CURRENCY}{" "}
             {table.flatPremium}/mo
           </p>
         </div>
@@ -643,7 +645,7 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
                     </th>
                   </tr>
                   <tr className="rt-cover-row">
-                    <td>Cover (BWP)</td>
+                    <td>Cover ({CURRENCY})</td>
                     {lifeTypes.map((type) => (
                       <td key={type}>
                         {editable ? (
@@ -908,7 +910,7 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
 function VersionBanner({ shown, live, openDraft, inFlight, editable, flatPremium, onOpen }) {
   const pricedBy = live
     ? "Quotes and policies are priced from " + live.label + " (live)."
-    : "No version is published yet, so this plan is priced at its flat premium (BWP " + flatPremium + "/mo).";
+    : "No version is published yet, so this plan is priced at its flat premium (" + CURRENCY + " " + flatPremium + "/mo).";
   let tone = "info";
   let title = "";
   let body = "";
@@ -1502,5 +1504,125 @@ function ScaleDialog({ session, reference, lifeTypes, base, onClose, onScaled })
         </p>
       )}
     </Dialog>
+  );
+}
+
+/**
+ * SH03 workspace, calculation tester: prices any inputs (a date of birth, a plan, a date and versions) through the
+ * same calculation as every quote, without a customer and without saving anything. The input hash lets a result be
+ * matched with a golden case.
+ */
+function CalculationTester({ session }) {
+  const [products, setProducts] = useState([]);
+  const [form, setForm] = useState({ product: "", tier: "", dateOfBirth: "1985-06-15", effectiveDate: "", rateTableVersion: "" });
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    request(session, "/public/products")
+      .then(({ data }) => {
+        setProducts(data || []);
+        const first = (data || [])[0];
+        if (first) setForm((f) => ({ ...f, product: first.name, tier: (first.tiers || [])[0]?.name || "" }));
+      })
+      .catch(() => setProducts([]));
+  }, [session]);
+  const tiers = (products.find((p) => p.name === form.product)?.tiers || []).map((t) => t.name);
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const run = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const body = Object.fromEntries(Object.entries(form).filter(([, v]) => String(v).trim()));
+      setResult((await request(session, "/portfolio/calculation-test", { method: "POST", body })).data);
+    } catch (err) {
+      setResult(null);
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const r = result?.result;
+  return (
+    <section className="panel">
+      <div className="panel-header">
+        <div>
+          <h2>Calculation tester</h2>
+          <p className="subtitle">
+            Price any inputs with the live calculation. Nothing is saved; the input hash identifies the case.
+          </p>
+        </div>
+      </div>
+      <form className="rt-tester" onSubmit={run}>
+        <Field label="Product">
+          <select
+            className="select"
+            value={form.product}
+            onChange={(e) => {
+              const p = products.find((x) => x.name === e.target.value);
+              setForm((f) => ({ ...f, product: e.target.value, tier: (p?.tiers || [])[0]?.name || "" }));
+            }}
+          >
+            {products.map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Plan">
+          <select className="select" value={form.tier} onChange={set("tier")}>
+            {tiers.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Main insured's date of birth">
+          <input className="input" type="date" value={form.dateOfBirth} onChange={set("dateOfBirth")} required />
+        </Field>
+        <Field label="Priced on" hint="Empty: today">
+          <input className="input" type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
+        </Field>
+        <Field label="Rate table version" hint="Empty: the one in force on that date">
+          <input className="input" value={form.rateTableVersion} onChange={set("rateTableVersion")} />
+        </Field>
+        <div>
+          <Button type="submit" busy={busy}>
+            Calculate
+          </Button>
+        </div>
+      </form>
+      {error && (
+        <p className="rt-error" role="alert">
+          {error}
+        </p>
+      )}
+      {r && (
+        <div className="rt-tester-result" role="status">
+          <p>
+            <strong>{CURRENCY} {amount(r.premium)} a month</strong> for {r.product} · {r.tier} (cover {pula(r.cover)}), priced on{" "}
+            {r.effectiveDate} {r.rated ? "from rate table " + r.rateTableVersion : "at the plan's flat premium"}; product
+            version {r.productVersion ?? "—"}, age basis {r.ageBasis}.
+          </p>
+          {r.lives?.length > 0 && (
+            <ul>
+              {r.lives.map((l, i) => (
+                <li key={i}>
+                  {[l.relationship, l.fullName, l.age != null ? "age " + l.age : null, l.monthlyPremium != null ? CURRENCY + " " + amount(l.monthlyPremium) : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </li>
+              ))}
+            </ul>
+          )}
+          <small className="muted">
+            Input hash {result.inputHash} · {result.pricingVersion} · not saved
+          </small>
+        </div>
+      )}
+    </section>
   );
 }

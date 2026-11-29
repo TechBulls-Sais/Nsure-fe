@@ -32,6 +32,9 @@ export const PAGE_ACCESS = {
   reinsurance: ["READ_REINSURANCE"],
   reports: ["READ_REPORT"],
   integration: ["READ_INTEGRATION"],
+  // NS-SH11-006 / NS-MIG-001: compliance cases and data migration.
+  compliance: ["MANAGE_PRIVACY_REQUEST", "DECIDE_PRIVACY_REQUEST", "MANAGE_FRAUD_REFERRAL"],
+  migration: ["MIGRATE_DATA"],
   "data-assistants": [],
   access: [
     "READ_ROLE",

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { request } from "./api";
+import { setCurrency } from "./data";
 
 // The insurer this deployment serves, from GET /public/config. One frontend build runs behind every insurer's
 // hostname and learns its name, environment and brand colour at runtime; it never chooses an insurer itself.
@@ -13,6 +14,7 @@ function load() {
     pending = request(null, "/public/config")
       .then((r) => {
         cached = r.data;
+        setCurrency(cached && cached.currency); // NS-UX-003: money in the installation currency
         return cached;
       })
       .catch(() => {

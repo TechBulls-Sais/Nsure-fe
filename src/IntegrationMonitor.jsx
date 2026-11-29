@@ -20,6 +20,8 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import { CURRENCY } from "./data";
+import Jobs from "./Jobs";
 
 // SH12 integration workspace: outbox events and their per-consumer deliveries, the dead-letter queue with owner and
 // reason, the interface catalogue with live health and the simulated availability switch, the batch monitor, the
@@ -122,8 +124,10 @@ export default function IntegrationMonitor({ session, notify, profile }) {
           ["inbound", "Inbound payments"],
           ["screening", "KYC/AML screening"],
           ["log", "Operator log"],
+          ["jobs", "Scheduled jobs"],
         ]}
       />
+      {tab === "jobs" && <Jobs session={session} notify={notify} profile={profile} />}
       {tab === "events" && (
         <Events key={refresh} session={session} notify={notify} profile={profile} onChange={changed} />
       )}
@@ -568,7 +572,7 @@ function BatchReceipts({ session, notify, profile }) {
             createdOn: new Date().toISOString().slice(0, 10),
             asOf: form.asOf,
             recordCount: Number(form.recordCount),
-            currency: "BWP",
+            currency: CURRENCY,
             controlTotal: form.controlTotal,
             checksum: form.checksum,
           },
@@ -662,7 +666,7 @@ function BatchReceipts({ session, notify, profile }) {
             <Field label="Declared record count">
               <input type="number" value={form.recordCount} onChange={set("recordCount")} required />
             </Field>
-            <Field label="Declared salary total (BWP)">
+            <Field label={"Declared salary total (" + CURRENCY + ")"}>
               <input value={form.controlTotal} onChange={set("controlTotal")} required />
             </Field>
             <Field label="Declared SHA-256 checksum" full>
@@ -752,9 +756,9 @@ function Reconciliation({ session }) {
             searchFrom={99}
             columns={[
               { key: "measure", label: "Measure" },
-              { key: "left", label: "Sent / received", align: "right", render: (l) => l.leftLabel + ": " + (l.unit === "BWP" ? pula(l.left) : l.left) },
-              { key: "right", label: "Confirmed", align: "right", render: (l) => l.rightLabel + ": " + (l.unit === "BWP" ? pula(l.right) : l.right) },
-              { key: "difference", label: "Difference", align: "right", render: (l) => (l.unit === "BWP" ? pula(l.difference) : l.difference) },
+              { key: "left", label: "Sent / received", align: "right", render: (l) => l.leftLabel + ": " + (l.unit === CURRENCY ? pula(l.left) : l.left) },
+              { key: "right", label: "Confirmed", align: "right", render: (l) => l.rightLabel + ": " + (l.unit === CURRENCY ? pula(l.right) : l.right) },
+              { key: "difference", label: "Difference", align: "right", render: (l) => (l.unit === CURRENCY ? pula(l.difference) : l.difference) },
               { key: "status", label: "", render: (l) => <Badge tone={l.status === "BREAK" ? "red" : "green"}>{l.status === "BREAK" ? "Break" : "Reconciled"}</Badge> },
               { key: "note", label: "Note", render: (l) => l.note || "—" },
             ]}
@@ -961,7 +965,7 @@ const blankConfirmation = () => ({
   providerReference: "",
   policyRef: "",
   amount: "",
-  currency: "BWP",
+  currency: CURRENCY,
   method: "Orange Money",
   providerHolds: true,
 });
@@ -1051,7 +1055,7 @@ function Inbound({ session, notify, profile, onChange }) {
             <Field label="Policy reference">
               <input value={form.policyRef} onChange={set("policyRef")} required />
             </Field>
-            <Field label="Amount (BWP)">
+            <Field label={"Amount (" + CURRENCY + ")"}>
               <input type="number" step="0.01" value={form.amount} onChange={set("amount")} required />
             </Field>
             <Field label="Currency">
@@ -1091,7 +1095,7 @@ function Inbound({ session, notify, profile, onChange }) {
             <Field label="Policy reference">
               <input value={signed.policyRef} onChange={setS("policyRef")} required />
             </Field>
-            <Field label="Amount (BWP)">
+            <Field label={"Amount (" + CURRENCY + ")"}>
               <input type="number" step="0.01" value={signed.amount} onChange={setS("amount")} required />
             </Field>
             <label className="checkbox-label">

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { request } from "./api";
-import { money } from "./data";
+import { money, CURRENCY } from "./data";
 import "./covered-lives.css";
 
 // The customer is always the main insured (the self relationship); these screens add everyone else.
@@ -64,7 +64,7 @@ export function useLifeQuote(session, path, body, enabled) {
 
 // Per-life rates and their totals are quoted to the thebe, even when a rate happens to be whole pula.
 function premium(value) {
-  return "BWP " + Number(value || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return CURRENCY + " " + Number(value || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function ageRange(rule) {

@@ -480,3 +480,18 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* SH03 calculation tester */
+.rt-tester {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  align-items: end;
+  padding: 0 4px 12px;
+}
+.rt-tester-result {
+  padding: 12px 4px 4px;
+}
+.rt-tester-result small {
+  word-break: break-all;
+}

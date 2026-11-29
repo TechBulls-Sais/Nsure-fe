@@ -19,6 +19,7 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import { CURRENCY } from "./data";
 
 // IL03 policy administration and IL04 family administration: previewed endorsements, dated insured lives,
 // contractual benefits the product defines, reinstatements and reasoned terminations.
@@ -251,6 +252,15 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
             body: { status: form.status, evidence: form.reason },
           }),
         "Consent recorded",
+      );
+    } else if (form.kind === "reinstate") {
+      done = await action.run(
+        () =>
+          request(session, base + "/reinstatement-request", {
+            method: "POST",
+            body: { reason: form.reason, healthDeclaration: form.healthDeclaration },
+          }),
+        "Reinstatement requested: another person approves it",
       );
     } else if (form.kind === "paidup") {
       done = await action.run(
@@ -691,6 +701,16 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
             </Panel>
           )}
 
+          {manage && p.contractStatus === "Lapsed" && (
+            // §09-POLICY: a lapsed policy can be reinstated on a reasoned request with a health declaration;
+            // someone else approves it under Benefits & reinstatements.
+            <div className="ws-form-actions">
+              <Button variant="secondary" onClick={() => setForm({ kind: "reinstate", reason: "", healthDeclaration: false })}>
+                Ask to reinstate
+              </Button>
+            </div>
+          )}
+
           {approve && inForce && (
             <div className="ws-form-actions">
               <Button variant="secondary" onClick={() => setForm({ kind: "terminate", cause: "OTHER", reason: "" })}>
@@ -712,7 +732,9 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                   ? "Make " + policyRef + " paid-up"
                   : form.kind === "consent"
                     ? "Consent of " + form.lifeName
-                    : "Terminate " + policyRef
+                    : form.kind === "reinstate"
+                      ? "Reinstate " + policyRef
+                      : "Terminate " + policyRef
           }
           description={
             form.kind === "endorsement" ? "Preview the effect, then confirm. Nothing changes until you confirm." : undefined
@@ -804,7 +826,7 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                       </select>
                     </Field>
                   ) : (
-                    <Field label="New sum assured (BWP)" full>
+                    <Field label={"New sum assured (" + CURRENCY + ")"} full>
                       <input type="number" min="1" step="0.01" value={form.amount || ""} onChange={set("amount")} required />
                     </Field>
                   ))}
@@ -919,6 +941,19 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                     premiums are flagged as refundable.
                   </small>
                 )}
+              </Field>
+            )}
+            {form.kind === "reinstate" && (
+              <Field label="Health declaration" full>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={form.healthDeclaration}
+                    onChange={(e) => setForm({ ...form, healthDeclaration: e.target.checked })}
+                  />{" "}
+                  The policyholder declares their health has not changed since the policy lapsed
+                </label>
+                <small className="ws-hint">Allowed within 12 months of the lapse. Approval resumes cover; the next premium is due that day.</small>
               </Field>
             )}
             {form.kind === "consent" && (
@@ -1670,10 +1705,10 @@ function Plans({ session, notify, profile, products }) {
                 <input value={form.name} onChange={set("name")} maxLength={60} required />
               </Field>
             )}
-            <Field label="Cover (BWP)">
+            <Field label={"Cover (" + CURRENCY + ")"}>
               <input type="number" min="1" value={form.cover} onChange={set("cover")} required />
             </Field>
-            <Field label="Premium (BWP)">
+            <Field label={"Premium (" + CURRENCY + ")"}>
               <input type="number" min="1" value={form.premium} onChange={set("premium")} required />
             </Field>
             <Field label="Benefits" full>

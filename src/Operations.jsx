@@ -481,10 +481,13 @@ function Documents({ session, notify, profile }) {
     }
   };
   const openByLink = async (doc) => {
-    const kind = doc.docKey.startsWith("P:") ? "POLICY" : "CLAIM";
-    const made = await action.run(() =>
-      request(session, "/portfolio/document-links", { method: "POST", body: { kind, documentId: Number(doc.docKey.slice(2)) } }),
-    );
+    // NS-SH09A-005: a member certificate is generated on demand; stored documents open through a single-use link.
+    const kind = { "P:": "POLICY", "C:": "CLAIM", "D:": "IDENTITY", "K:": "CASE" }[doc.docKey.slice(0, 2)];
+    const made = doc.docKey.startsWith("M:")
+      ? { data: { path: "/group-life/schemes/" + encodeURIComponent(doc.schemeRef) + "/certificates/" + encodeURIComponent(doc.memberKey) + "/document" } }
+      : await action.run(() =>
+          request(session, "/portfolio/document-links", { method: "POST", body: { kind, documentId: Number(doc.docKey.slice(2)) } }),
+        );
     if (!made) return;
     try {
       const url = URL.createObjectURL(await fetchFile(session, made.data.path));
@@ -623,17 +626,17 @@ function Documents({ session, notify, profile }) {
               label: "",
               render: (r) => (
                 <span className="ws-row-actions">
-                  {!r.docKey.startsWith("U:") && r.status !== "DISPOSED" && (
+                  {!r.docKey.startsWith("U:") && !r.docKey.startsWith("I:") && r.status !== "DISPOSED" && (
                     <Button variant="secondary" icon={Eye} busy={action.busy} onClick={() => openByLink(r)}>
                       Open
                     </Button>
                   )}
-                  {can(profile, "READ_AUDIT") && !r.docKey.startsWith("U:") && (
+                  {can(profile, "READ_AUDIT") && ["P:", "C:"].includes(r.docKey.slice(0, 2)) && (
                     <Button variant="secondary" onClick={() => setAccess(r)}>
                       Access log
                     </Button>
                   )}
-                  {manageConfig && r.disposalEligible && r.status !== "DISPOSED" && !r.docKey.startsWith("U:") && (
+                  {manageConfig && r.disposalEligible && r.status !== "DISPOSED" && ["P:", "C:"].includes(r.docKey.slice(0, 2)) && (
                     <Button variant="secondary" onClick={() => requestDisposal(r)}>
                       Dispose
                     </Button>

@@ -22,6 +22,7 @@ import {
 } from "./ui/workspace";
 import { STP_INELIGIBLE_LABELS } from "./Workflow";
 import "./access.css";
+import { CURRENCY } from "./data";
 
 // Operational controls (spec 12): the switches and thresholds that govern claims, rates, payments and declarations,
 // who changed them and why, plus the straight-through-processing monitor. Read with READ_CONTROL; any change needs
@@ -33,7 +34,7 @@ const hasValue = (control) => control.type === "THRESHOLD" || control.type === "
 
 /** The unit a numeric control is measured in, read from its key (claim.stp_ceiling, rate.notice_days …). */
 function unitOf(key = "") {
-  if (/ceiling/.test(key)) return "BWP";
+  if (/ceiling/.test(key)) return CURRENCY;
   if (/_days$/.test(key)) return "days";
   if (/_hours$/.test(key)) return "hours";
   if (/_minutes$/.test(key)) return "minutes";
@@ -44,7 +45,7 @@ function unitOf(key = "") {
 function amount(value, key) {
   if (value == null || value === "") return "—";
   const unit = unitOf(key);
-  if (unit === "BWP") return pula(value);
+  if (unit === CURRENCY) return pula(value);
   const n = Number(value);
   const text = Number.isInteger(n) ? String(n) : n.toLocaleString("en-GB", { maximumFractionDigits: 2 });
   return unit ? text + " " + unit : text;
@@ -547,7 +548,7 @@ function ProductPolicyEditor({ session, notify, policy, onClose, onSaved }) {
             {form.stpEnabled ? "On" : "Off for this product"}
           </span>
         </Field>
-        <Field label="Ceiling (BWP)" hint="Empty uses the global STP ceiling.">
+        <Field label={"Ceiling (" + CURRENCY + ")"} hint="Empty uses the global STP ceiling.">
           <input
             type="number"
             min="0"

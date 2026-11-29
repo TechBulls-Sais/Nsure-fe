@@ -16,6 +16,7 @@ import { request } from "../api";
 import { useTheme } from "./theme";
 import "./workspace.css";
 import "./kit.css";
+import { CURRENCY } from "../data";
 
 export { Dialog, Drawer, useConfirm } from "./overlay";
 
@@ -45,7 +46,7 @@ export const can = (profile, code) =>
   Boolean(profile?.permissions?.includes(code) || (LEGACY_FLAGS[code] && profile?.[LEGACY_FLAGS[code]]));
 
 export const pula = (value) =>
-  "BWP " +
+  CURRENCY + " " +
   Number(value || 0).toLocaleString("en-GB", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
