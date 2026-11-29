@@ -3,6 +3,7 @@ import { CheckCircle2, Plus, Rocket, Send, Trash2, XCircle } from "lucide-react"
 import { request } from "./api";
 import { environmentLabel } from "./insurer";
 import { ConfigVersionCompare, ProductTermsLog, ReleaseChecklist } from "./configuration/ProductVersions";
+import { ExitExportPanel, FeatureFlagsPanel } from "./configuration/OpsAdmin";
 import {
   Badge,
   Button,
@@ -158,6 +159,8 @@ export default function ConfigReleases({ session, notify, profile, products = []
           onChanged={reload}
         />
       )}
+      {(!productReader || tab === "releases") && <FeatureFlagsPanel session={session} notify={notify} profile={profile} />}
+      {(!productReader || tab === "releases") && can(profile, "EXPORT_INSURER_DATA") && <ExitExportPanel session={session} notify={notify} />}
     </>
   );
 }

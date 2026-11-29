@@ -103,6 +103,42 @@ temporary folder). They check desktop, tablet, and phone widths without submitti
 audit uses browser-only fixtures for the eligible customer purchase form and payment result states; it does not
 change customer eligibility or make payments. Use `PLAYWRIGHT_CHANNEL=chromium` for Playwright's bundled browser.
 
+## Accessibility checks (NS-NFR-006)
+
+`scripts/a11y-audit.cjs` injects axe-core into each main screen and fails on WCAG 2.0/2.1/2.2 A and AA violations of
+serious or critical impact (`A11Y_FAIL_ON=moderate|minor|none` to change). It also tabs through each screen and fails
+when a focused control has no visible focus indicator, and checks the sign-in form can be reached by keyboard.
+
+```sh
+npm run test:a11y:public  # landing, staff and customer sign-in; no backend needed (CI runs it on every pull request)
+npm run test:a11y         # also the staff workspace (overview, work queue, customers, policies, claims, service desk,
+                          # communications, reports, integration incl. jobs & alerts, configuration, migration, access)
+                          # and the customer portal; needs the backend with demo data
+```
+
+The JSON report is written to `NSURE_SCREENSHOT_DIR/a11y-report.json`. `AXE_CORE_PATH` points at another copy of
+`axe.min.js` if `node_modules/axe-core` is not installed. Automated checks find only part of WCAG; a manual audit with a
+screen reader, 400 % zoom and keyboard-only use is still needed before claiming conformance.
+
+## Releases and rollback (NS-NFR-008)
+
+CI (`.github/workflows/ci-cd.yml`) builds, runs the public accessibility checks on every pull request and, when the
+`NSURE_BE_REPOSITORY` Actions variable names the backend repository, starts the backend on an in-memory database and
+runs the browser smoke tests and the workspace accessibility checks. A merge to `main` deploys `dist/` after the same
+checks.
+
+**Rollback.** The frontend is static files, so rolling back is redeploying an earlier build:
+
+1. In GitHub Actions, open the **CI/CD** workflow, choose **Run workflow** and pick the last good commit or tag (the
+   workflow builds and deploys exactly that commit). Builds are also kept as the `nsure-fe-dist` artifact for 7 days.
+2. Check the live site (the workflow's last step) and sign in once as a read-only user.
+3. If the backend was rolled back too, deploy the frontend commit that was paired with that backend release (the
+   release manifest in the backend's Configuration page names the backend build; record the paired frontend commit in
+   the backend's `ops/RELEASE_CHECKLIST.md`).
+
+The frontend only calls the API under `/api`; a frontend one release older than the backend keeps working because the
+backend only adds fields and endpoints within a release line (see the backend's `ops/ROLLBACK.md`).
+
 ## Product Studio
 
 Open **Product studio** in the sidebar, or **Products → Configure products**.

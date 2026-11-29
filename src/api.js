@@ -174,6 +174,21 @@ export async function fetchFile(session, path) {
   return response.blob();
 }
 
+/** POSTs JSON and receives a file (e.g. the exit export ZIP): the Blob and the response headers. */
+export async function postForFile(session, path, body) {
+  const response = await send(session, path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  signedOut(session, response);
+  if (!response.ok) {
+    const data = await readBody(response);
+    throw failure(response, data, "Could not produce the file");
+  }
+  return { blob: await response.blob(), headers: response.headers };
+}
+
 /** A maker-checker write (202, status AWAITING_APPROVAL): accepted, but it only takes effect once a second person approves it. */
 export function awaitingApproval(result) {
   return Boolean(result && (result.status === 202 || result.data?.status === "AWAITING_APPROVAL"));

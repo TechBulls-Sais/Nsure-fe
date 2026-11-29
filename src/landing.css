@@ -654,6 +654,18 @@
 .lp-how em {
   color: #c1cf9c;
 }
+/* NS-NFR-006 (axe color-contrast): the workspace rule for main h2/h3 and the landing em colour are dark text, which
+   fails 3:1 / 4.5:1 on this dark green band; keep the band's light text. */
+main .lp-how h2,
+main .lp-how h3,
+.lp .lp-how h2,
+.lp .lp-how h3 {
+  color: #f5f6e9;
+}
+.lp .lp-how em,
+main .lp-how em {
+  color: #c1cf9c;
+}
 .lp-how-heading > p {
   margin-top: 23px;
   max-width: 300px;

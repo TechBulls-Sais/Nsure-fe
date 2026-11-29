@@ -1,5 +1,8 @@
-# Pull requests into main: install and build.
-# Merge (push) to main: the same build, then deploy dist/ to the Nsure server (nginx).
+# Pull requests into main: install, build and test (NS-NFR-008): the accessibility checks on the public screens run
+# against the built site; the workspace smoke and accessibility checks run against a real backend when
+# NSURE_BE_REPOSITORY (owner/repo of nsure-be) is set as an Actions variable.
+# Merge (push) to main: the same checks, then deploy dist/ to the Nsure server (nginx).
+# Rollback: see README.md "Releases and rollback" (re-run this workflow on the last good commit).
 # Server side: Server/deploy in the Nsure workspace (deploy user, /usr/local/bin/nsure-deploy-fe).
 name: CI/CD
 
@@ -35,6 +38,30 @@ jobs:
       - name: Build
         run: npm run build
 
+      # NS-NFR-006: axe-core WCAG 2.2 AA and keyboard-focus checks on the public screens (no backend needed).
+      - name: Install the test browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Accessibility (public screens)
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
+          NSURE_BASE_URL: http://127.0.0.1:4173
+          NSURE_SCREENSHOT_DIR: ${{ runner.temp }}/a11y
+        run: |
+          mkdir -p "$NSURE_SCREENSHOT_DIR"
+          npx vite preview --host 127.0.0.1 --port 4173 --strictPort &
+          npx --yes wait-on@8.0.1 -t 60000 http://127.0.0.1:4173/
+          npm run test:a11y:public
+
+      - name: Keep the accessibility report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: a11y-public
+          path: ${{ runner.temp }}/a11y
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Package build
         if: github.event_name != 'pull_request'
         run: tar -C dist -czf nsure-fe.tgz .
@@ -47,6 +74,77 @@ jobs:
           path: nsure-fe.tgz
           if-no-files-found: error
           retention-days: 7
+
+  # The browser smoke tests and the workspace accessibility checks drive the real app: the backend is built from
+  # its repository and run on an in-memory database with the demo data (dev profile, demo one-time code).
+  workspace-tests:
+    name: Workspace smoke and accessibility
+    needs: build
+    if: vars.NSURE_BE_REPOSITORY != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.NSURE_BE_REPOSITORY }}
+          path: nsure-be
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Start the backend (H2, demo data)
+        working-directory: nsure-be
+        run: |
+          mvn -B -q -DskipTests compile dependency:build-classpath -Dmdep.includeScope=test -Dmdep.outputFile=cp.txt
+          NSURE_DB_URL="jdbc:h2:mem:nsure-ci;DB_CLOSE_DELAY=-1" NSURE_DB_USER=sa NSURE_DB_PASSWORD= \
+            nohup java -cp "target/classes:$(cat cp.txt)" com.nsure.NsureApplication \
+            --nsure.insurer.bind-on-first-start=true > backend.log 2>&1 &
+          npx --yes wait-on@8.0.1 -t 180000 http://127.0.0.1:8091/public/config
+
+      - name: Start the frontend
+        run: |
+          npm run dev > vite.log 2>&1 &
+          npx --yes wait-on@8.0.1 -t 60000 http://127.0.0.1:5180/
+
+      - name: Install the test browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Smoke tests
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
+          NSURE_SCREENSHOT_DIR: ${{ runner.temp }}/smoke
+        run: |
+          mkdir -p "$NSURE_SCREENSHOT_DIR"
+          npm run test:all
+
+      - name: Accessibility (workspace and portal)
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
+          NSURE_SCREENSHOT_DIR: ${{ runner.temp }}/smoke
+        run: npm run test:a11y
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: workspace-tests
+          path: |
+            ${{ runner.temp }}/smoke
+            nsure-be/backend.log
+          if-no-files-found: ignore
+          retention-days: 14
 
   deploy:
     name: Deploy to server
