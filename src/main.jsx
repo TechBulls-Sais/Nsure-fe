@@ -10,14 +10,17 @@ import { MotionProvider } from "./ui/animated";
 import { ConfirmProvider } from "./ui/overlay";
 import { applyTheme } from "./ui/theme";
 import { ToastProvider } from "./ui/toast";
+import { OfflineBanner, registerServiceWorker } from "./offline";
 
 applyTheme();
+registerServiceWorker();
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <MotionProvider>
       <ToastProvider>
         <ConfirmProvider>
+          <OfflineBanner />
           <App />
         </ConfirmProvider>
       </ToastProvider>

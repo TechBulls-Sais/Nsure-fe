@@ -22,6 +22,7 @@ import { money } from "./data";
 import { useConfirm } from "./ui/overlay";
 import { can as holds } from "./ui/workspace";
 import { PayoutInstructions } from "./PayoutInstructions";
+import { DraftNotice, useFormDraft } from "./offline";
 import "./workflow.css";
 import "./access.css";
 
@@ -2146,16 +2147,20 @@ export function ClaimLodgeForm({ policies = [], onSave, onCancel, submitLabel = 
   // so defaulting to the first (newest) policy put claims under the wrong customer.
   const [policyId, setPolicyId] = useState(policies.length === 1 ? policies[0].id : "");
   const chosen = policies.find((p) => p.id === policyId);
+  // BP-OFFLINE: a claim being written survives a lost connection or a closed dialog until it is sent.
+  const draft = useFormDraft(staff ? "claim-lodge-staff" : "claim-lodge");
   if (!policies.length) {
     return <p className="muted">There is no policy to claim on yet.</p>;
   }
   return (
     <form
+      ref={draft.formRef}
       onSubmit={(e) => {
         e.preventDefault();
         onSave(Object.fromEntries(new FormData(e.currentTarget)));
       }}
     >
+      <DraftNotice draft={draft} />
       <div className="field-grid">
         <label className="form-label full">
           <span>Policy</span>

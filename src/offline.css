@@ -1,0 +1,41 @@
+/* Offline banner and restored-draft note (src/offline.jsx). */
+.offline-banner {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  padding: 10px 16px;
+  background: var(--warning-bg, #fff4d6);
+  color: var(--warning-text, #5c4200);
+  border-bottom: 1px solid var(--warning-border, #f0d48a);
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.draft-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface-muted, #f2f5f3);
+  font-size: 13px;
+}
+
+.draft-discard {
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+.screen-loading {
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--muted, #5b6b63);
+}

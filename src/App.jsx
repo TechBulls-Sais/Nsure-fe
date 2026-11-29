@@ -6,7 +6,7 @@ import CoveredLives, {
   otherLives,
   useLifeQuote,
 } from "./CoveredLives";
-import React, { useState, useEffect, useRef } from "react";
+import React, { Suspense, useState, useEffect, useRef } from "react";
 import {
   ArrowRight,
   ArrowUp,
@@ -126,43 +126,17 @@ const Icons = {
   X,
 };
 import { money, initials, CURRENCY } from "./data";
-import ProductConfig from "./ProductConfig";
-import RateTables from "./RateTables";
 import { closeSession, fetchFile, openSession, request, setUnauthorizedHandler, uploadFile, verifySignInCode } from "./api";
-import AccessAdmin from "./AccessAdmin";
-import Controls from "./Controls";
 import { PAGE_ACCESS, canDo, canOpen, isWorkspacePage, landingPage } from "./access";
 import "./access.css";
-import GroupAdmin from "./GroupAdmin";
-import Finance, { InstalmentLedger } from "./Finance";
-import Distribution from "./Distribution";
-import Reinsurance from "./Reinsurance";
-import Underwriting from "./Underwriting";
-import PolicyServicing from "./PolicyServicing";
-import CreditLife from "./CreditLife";
-import CareCash from "./CareCash";
-import GroupLife from "./GroupLife";
-import PlatformServices from "./PlatformServices";
-import PartnerPortal from "./PartnerPortal";
-import Operations, { ClaimPayouts } from "./Operations";
-import Communications from "./Communications";
-import ServiceDesk from "./ServiceDesk";
-import IntegrationMonitor from "./IntegrationMonitor";
-import Compliance from "./Compliance";
-import Migration from "./Migration";
-import ManagementReports from "./ManagementReports";
 import { can, DataTable, Tabs, ThemeSwitch, when } from "./ui/workspace";
-import PaymentTransactions from "./PaymentTransactions";
-import { EvidenceQueue, QuoteComparison } from "./NewBusiness";
 import "./new-business.css";
 import { CustomFieldInputs, PolicyAttributesPanel, cleanValues, usePolicyForm } from "./configuration/PolicyFields";
-import ConfigReleases from "./ConfigReleases";
 import { PayoutExceptionQueue } from "./PayoutInstructions";
 import { environmentLabel, useInsurer } from "./insurer";
+import { DraftNotice, useFormDraft } from "./offline";
 import { Dialog, Drawer } from "./ui/overlay";
-import { CustomerView360, DuplicateReview, PartyContacts, PartyKyc, PartyRelationships } from "./PartyMaster";
 import { useToast } from "./ui/toast";
-import CustomerPortal from "./CustomerPortal";
 import {
   CLAIM_STATES,
   NEEDS_AUDIT,
@@ -182,7 +156,6 @@ import {
   ClaimDocuments,
   PolicyDocuments,
 } from "./Workflow";
-import LandingPage from "./LandingPage";
 import {
   AnimatedWorkspace,
   AnimatedMetric,
@@ -192,6 +165,91 @@ import {
   ActionSearch,
 } from "./ui/animated";
 
+
+// Code splitting (performance): each workspace screen is its own chunk, fetched the first time it is opened (or when
+// its menu item is pointed at), so signing in no longer downloads every module. The loaders are shared so a hover
+// preload and the page itself fetch the chunk once.
+const screens = {
+  "product-config": () => import("./ProductConfig"),
+  "rate-tables": () => import("./RateTables"),
+  access: () => import("./AccessAdmin"),
+  controls: () => import("./Controls"),
+  schemes: () => import("./GroupAdmin"),
+  finance: () => import("./Finance"),
+  distribution: () => import("./Distribution"),
+  reinsurance: () => import("./Reinsurance"),
+  underwriting: () => import("./Underwriting"),
+  servicing: () => import("./PolicyServicing"),
+  "credit-life": () => import("./CreditLife"),
+  "care-cash": () => import("./CareCash"),
+  "scheme-lifecycle": () => import("./GroupLife"),
+  "data-assistants": () => import("./PlatformServices"),
+  "partner-portal": () => import("./PartnerPortal"),
+  "work-queue": () => import("./Operations"),
+  communications: () => import("./Communications"),
+  "service-desk": () => import("./ServiceDesk"),
+  integration: () => import("./IntegrationMonitor"),
+  compliance: () => import("./Compliance"),
+  migration: () => import("./Migration"),
+  reports: () => import("./ManagementReports"),
+  configuration: () => import("./ConfigReleases"),
+  collections: () => import("./PaymentTransactions"),
+  applications: () => import("./NewBusiness"),
+  customers: () => import("./PartyMaster"),
+};
+/** Starts fetching a screen's code ahead of opening it; a failed preload is retried when the page opens. */
+function preloadScreen(page) {
+  screens[page]?.().catch(() => {});
+}
+/** A lazily loaded export of a screen module (default unless named). */
+function screen(load, name = "default") {
+  return React.lazy(() => load().then((module) => ({ default: module[name] })));
+}
+const ProductConfig = screen(screens["product-config"]);
+const RateTables = screen(screens["rate-tables"]);
+const AccessAdmin = screen(screens.access);
+const Controls = screen(screens.controls);
+const GroupAdmin = screen(screens.schemes);
+const Finance = screen(screens.finance);
+const InstalmentLedger = screen(screens.finance, "InstalmentLedger");
+const Distribution = screen(screens.distribution);
+const Reinsurance = screen(screens.reinsurance);
+const Underwriting = screen(screens.underwriting);
+const PolicyServicing = screen(screens.servicing);
+const CreditLife = screen(screens["credit-life"]);
+const CareCash = screen(screens["care-cash"]);
+const GroupLife = screen(screens["scheme-lifecycle"]);
+const PlatformServices = screen(screens["data-assistants"]);
+const PartnerPortal = screen(screens["partner-portal"]);
+const Operations = screen(screens["work-queue"]);
+const ClaimPayouts = screen(screens["work-queue"], "ClaimPayouts");
+const Communications = screen(screens.communications);
+const ServiceDesk = screen(screens["service-desk"]);
+const IntegrationMonitor = screen(screens.integration);
+const Compliance = screen(screens.compliance);
+const Migration = screen(screens.migration);
+const ManagementReports = screen(screens.reports);
+const ConfigReleases = screen(screens.configuration);
+const PaymentTransactions = screen(screens.collections);
+const EvidenceQueue = screen(screens.applications, "EvidenceQueue");
+const QuoteComparison = screen(screens.applications, "QuoteComparison");
+const CustomerView360 = screen(screens.customers, "CustomerView360");
+const DuplicateReview = screen(screens.customers, "DuplicateReview");
+const PartyContacts = screen(screens.customers, "PartyContacts");
+const PartyKyc = screen(screens.customers, "PartyKyc");
+const PartyRelationships = screen(screens.customers, "PartyRelationships");
+// The two other audiences: the public landing page and the customer portal never load the staff workspace's code.
+const LandingPage = screen(() => import("./LandingPage"));
+const CustomerPortal = screen(() => import("./CustomerPortal"));
+
+/** What shows while a screen's code is on its way (usually a split second). */
+function ScreenLoading() {
+  return (
+    <div className="screen-loading" role="status" aria-live="polite">
+      Loading…
+    </div>
+  );
+}
 
 // The sidebar, grouped by area. An item is [page, label, icon]; which pages a user sees comes from the access map
 // (src/access.js), the same one the router and the ⌘K palette use. A group opens to show its items, and a group
@@ -378,7 +436,7 @@ function downloadCSV(filename, rows) {
 function Modal({ title, onClose, children, wide = false }) {
   return (
     <Dialog title={title} eyebrow="Nsure" onClose={onClose} size={wide ? "lg" : "md"}>
-      {children}
+      <Suspense fallback={<ScreenLoading />}>{children}</Suspense>
     </Dialog>
   );
 }
@@ -788,6 +846,8 @@ export default function App() {
   const loggedIn = Boolean(session);
   const [page, setPage] = useState(() => location.hash.slice(2) || "overview");
   const [profile, setProfile] = useState(null);
+  // Bumped when the connection comes back after the workspace could not load (opened offline from the app shell).
+  const [profileAttempt, setProfileAttempt] = useState(0);
   const [mobileOpen, setMobileOpen] = useState(false);
   // Which sidebar group is open (one at a time); remembered per browser, Customers open the first time.
   const [navOpen, setNavOpen] = useState(() => {
@@ -944,12 +1004,14 @@ export default function App() {
         if (!active) return;
         if (error.status === 401) logout();
         else notify(error.message, "error");
+        // No connection: try again as soon as the device is back online.
+        if (error.status === 0) window.addEventListener("online", () => setProfileAttempt((n) => n + 1), { once: true });
       }
     })();
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [session, profileAttempt]);
   // The sidebar shows the pages the access map lets this user open.
   const allowed = (item) => canOpen(profile, item[0]);
   const visibleGroups = navGroups
@@ -1140,7 +1202,13 @@ export default function App() {
   };
   if (!loggedIn) {
     const publicPages = ["overview", "home", "cover", "how-it-works", "questions"];
-    if (publicPages.includes(page)) return <LandingPage section={page} />;
+    if (publicPages.includes(page)) {
+      return (
+        <Suspense fallback={<ScreenLoading />}>
+          <LandingPage section={page} />
+        </Suspense>
+      );
+    }
     if (page === "signup") {
       return <CustomerSignup onLogin={(next) => { setSession(next); go("overview"); }} />;
     }
@@ -1163,6 +1231,7 @@ export default function App() {
   }
   if (profile.customerPortal) {
     return (
+      <Suspense fallback={<ScreenLoading />}>
       <CustomerPortal
         session={session}
         shop={shop}
@@ -1172,6 +1241,7 @@ export default function App() {
         route={page}
         onNavigate={go}
       />
+      </Suspense>
     );
   }
 
@@ -2117,6 +2187,8 @@ export default function App() {
                   e.preventDefault();
                   go(key);
                 }}
+                onPointerEnter={() => preloadScreen(key)}
+                onFocus={() => preloadScreen(key)}
                 className={"nav-item " + (sub ? "nav-sub-item " : "") + (view === key ? "active" : "")}
                 aria-current={view === key ? "page" : undefined}
               >
@@ -2321,6 +2393,7 @@ export default function App() {
           </div>
         )}
         <AnimatedWorkspace page={view} key={view}>
+          <Suspense fallback={<ScreenLoading />}>
           {/* A typed address the user may not open shows why, never the page (spec 04 A-9). */}
           {!canOpen(profile, view) ? (
             NoAccess()
@@ -2406,6 +2479,7 @@ export default function App() {
           ) : (
             NoAccess()
           )}
+          </Suspense>
           <footer className="page-footer">
             <span>
               Thoughtfully connected. <strong>Nsure.</strong>
@@ -4210,6 +4284,8 @@ function CustomerForm({ onSave, onCancel }) {
   const [duplicate, setDuplicate] = useState(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  // BP-OFFLINE: what is typed stays on this device until the customer is saved (passwords never).
+  const draft = useFormDraft("new-customer");
   const save = async (data) => {
     setBusy(true);
     try {
@@ -4225,6 +4301,7 @@ function CustomerForm({ onSave, onCancel }) {
   };
   return (
     <form
+      ref={draft.formRef}
       onSubmit={(e) => {
         e.preventDefault();
         if (duplicate) {
@@ -4235,6 +4312,7 @@ function CustomerForm({ onSave, onCancel }) {
         save({ ...f, pep: f.pep === "on" });
       }}
     >
+      <DraftNotice draft={draft} />
       <p className="subtitle">
         The username and password are what this customer uses on the Customer sign-in.
       </p>

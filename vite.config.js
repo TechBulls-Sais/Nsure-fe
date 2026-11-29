@@ -1,6 +1,55 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 
+// BP-OFFLINE: writes dist/sw.js from pwa/sw-template.js with this build's app shell (index.html, the entry chunk, its
+// static imports and styles, the manifest and icons) and a version derived from those file names, so each release
+// installs a fresh cache and drops the previous one. Screen chunks are cached on first use instead.
+function serviceWorker() {
+  return {
+    name: "nsure-service-worker",
+    apply: "build",
+    generateBundle(_, bundle) {
+      const files = new Set([
+        "/",
+        "/index.html",
+        "/manifest.webmanifest",
+        "/brand/icon-192.png",
+        "/brand/icon-512.png",
+        "/brand/nsure-life-mark.svg",
+      ]);
+      const add = (name) => {
+        const chunk = bundle[name];
+        if (!chunk || files.has("/" + name)) return;
+        files.add("/" + name);
+        if (chunk.type === "chunk") {
+          chunk.imports.forEach(add);
+          chunk.viteMetadata?.importedCss?.forEach((css) =>
+            files.add("/" + css),
+          );
+        }
+      };
+      Object.values(bundle)
+        .filter((file) => file.type === "chunk" && file.isEntry)
+        .forEach((entry) => add(entry.fileName));
+      const shell = [...files].sort();
+      const version = createHash("sha256")
+        .update(shell.join("\n"))
+        .digest("hex")
+        .slice(0, 12);
+      const source = readFileSync(
+        new URL("./pwa/sw-template.js", import.meta.url),
+        "utf8",
+      )
+        .replace("__NSURE_SW_VERSION__", version)
+        .replace("__NSURE_SW_SHELL__", JSON.stringify(shell, null, 2));
+      this.emitFile({ type: "asset", fileName: "sw.js", source });
+    },
+  };
+}
+
 export default defineConfig({
+  plugins: [serviceWorker()],
   server: {
     host: "127.0.0.1",
     // Nsure has its own ports so it never collides with MIPAS (5173 / 8080) on the same machine.

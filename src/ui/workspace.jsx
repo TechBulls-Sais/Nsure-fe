@@ -526,22 +526,36 @@ export function useResource(session, path, initial = null) {
   const [data, setData] = useState(initial);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const reload = useCallback(async () => {
-    if (!path) return;
-    setLoading(true);
-    try {
-      const r = await request(session, path);
-      setData(r.data);
-      setError("");
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [session, path]);
+  // fresh: an explicit reload (after a change, or a Refresh button) always asks the server; opening the page may show
+  // the copy kept from a moment ago at once and then the server's answer if it differs (api.js read cache).
+  const load = useCallback(
+    async (fresh, isCurrent = () => true) => {
+      if (!path) return;
+      setLoading(true);
+      try {
+        const r = await request(session, path, {
+          fresh,
+          onUpdate: (next) => isCurrent() && setData(next.data),
+        });
+        if (!isCurrent()) return;
+        setData(r.data);
+        setError("");
+      } catch (e) {
+        if (isCurrent()) setError(e.message);
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [session, path],
+  );
+  const reload = useCallback(() => load(true), [load]);
   useEffect(() => {
-    reload();
-  }, [reload]);
+    let current = true;
+    load(false, () => current);
+    return () => {
+      current = false;
+    };
+  }, [load]);
   return { data, setData, error, loading, reload };
 }
 
