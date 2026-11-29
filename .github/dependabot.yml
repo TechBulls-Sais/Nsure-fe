@@ -12,3 +12,5 @@ updates:
     schedule:
       interval: monthly
     labels: [dependencies]
+    ignore:
+      - dependency-name: "actions/dependency-review-action"
