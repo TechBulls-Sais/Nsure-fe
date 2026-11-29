@@ -34,6 +34,7 @@ import {
 import { PaymentResult, PolicyPayment, useDeclarationLock, useDeclaredPolicies } from "./Checkout";
 import { CustomerCases, CustomerChoices } from "./ServiceDesk";
 import { ThemeSwitch } from "./ui/workspace";
+import { LanguageSwitch, useI18n } from "./i18n";
 
 // Beneficiaries can be changed while the purchase is pending and while the policy is in force (with or without cover).
 const BENEFICIARY_STATES = ["Pending Payment", ...IN_FORCE_STATES];
@@ -182,6 +183,8 @@ export default function CustomerPortal({
 }) {
   // Back from the card provider: one of the /buy/ result screens instead of the portal's sections.
   const paymentRoute = route.startsWith("buy/");
+  // NS-UX-003: the portal's navigation and greeting in the customer's chosen language.
+  const { t } = useI18n();
   const [scrolled, setScrolled] = useState(false);
   const [activeSection, setActiveSection] = useState("policies");
   // NS-SH09B-003 / NS-UX-005: a message's link (?open=POL-…, CLM-…, APP-…, SR-…) opens that record once it is on
@@ -552,31 +555,31 @@ export default function CustomerPortal({
             alt="Nsure Life"
           />
         </a>
-        <nav className="customer-nav" aria-label="Customer navigation">
+        <nav className="customer-nav" aria-label={t("portal.nav", "Customer navigation")}>
           <a
             href="#your-cover"
             onClick={scrollToSection}
             aria-current={activeSection === "policies" ? "location" : undefined}
           >
-            Your policies <span>{policies.length}</span>
+            {t("portal.policies", "Your policies")} <span>{policies.length}</span>
           </a>
           {requests.length > 0 && (
             <a href="#your-requests" onClick={scrollToSection}>
-              To pay <span>{awaitingPayment.length}</span>
+              {t("portal.toPay", "To pay")} <span>{awaitingPayment.length}</span>
             </a>
           )}
           <a href="#your-claims" onClick={scrollToSection}>
-            Claims <span>{claims.length}</span>
+            {t("portal.claims", "Claims")} <span>{claims.length}</span>
           </a>
           <a href="#your-help" onClick={scrollToSection}>
-            Help
+            {t("portal.help", "Help")}
           </a>
           <a
             href="#available-cover"
             onClick={scrollToSection}
             aria-current={activeSection === "explore" ? "location" : undefined}
           >
-            Explore cover
+            {t("portal.explore", "Explore cover")}
           </a>
         </nav>
         <div className="customer-user">
@@ -587,15 +590,16 @@ export default function CustomerPortal({
             <strong>{customer.name}</strong>
             <small>{customer.id}</small>
           </div>
+          <LanguageSwitch />
           <ThemeSwitch compact />
           <button
             className="customer-signout"
-            aria-label="Sign out"
+            aria-label={t("portal.signOut", "Sign out")}
             type="button"
             onClick={onLogout}
           >
             <LogOut size={17} aria-hidden="true" />
-            <span>Sign out</span>
+            <span>{t("portal.signOut", "Sign out")}</span>
           </button>
         </div>
       </header>
@@ -615,12 +619,12 @@ export default function CustomerPortal({
       <main className="customer-main">
         <section className="customer-hero" aria-labelledby="customer-welcome">
           <div className="customer-hero-copy">
-            <p className="customer-kicker">Your personal insurance space</p>
-            <h1 id="customer-welcome">Hello, {firstName}.</h1>
+            <p className="customer-kicker">{t("portal.kicker", "Your personal insurance space")}</p>
+            <h1 id="customer-welcome">{t("portal.hello", "Hello, {name}.", { name: firstName })}</h1>
             <p className="customer-hero-description">
               {policies.length
-                ? "Your policies, your peace of mind. Everything you need, in one place."
-                : "A little protection goes a long way. Let’s find the right cover for you."}
+                ? t("portal.withPolicies", "Your policies, your peace of mind. Everything you need, in one place.")
+                : t("portal.noPolicies", "A little protection goes a long way. Let’s find the right cover for you.")}
             </p>
           </div>
           <div className={"customer-account" + (verified ? "" : " is-waiting")}>
@@ -631,7 +635,7 @@ export default function CustomerPortal({
             )}
             <div>
               <strong>
-                {verified ? "Identity verified" : "Verification pending"}
+                {verified ? t("portal.verified", "Identity verified") : t("portal.pending", "Verification pending")}
               </strong>
               <p>
                 {verified
@@ -703,9 +707,9 @@ export default function CustomerPortal({
         >
           <div className="customer-section-head">
             <div>
-              <p className="customer-eyebrow">YOUR COVER AT A GLANCE</p>
+              <p className="customer-eyebrow">{t("portal.coverEyebrow", "YOUR COVER AT A GLANCE")}</p>
               <h2 id="customer-policies-heading">
-                Your policies{" "}
+                {t("portal.policies", "Your policies")}{" "}
                 <span className="customer-policy-count">{policies.length}</span>
               </h2>
               <p>

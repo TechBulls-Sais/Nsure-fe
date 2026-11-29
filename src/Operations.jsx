@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Ban, CheckCheck, Eye, Pencil, Search } from "lucide-react";
-import { fetchFile, request } from "./api";
+import { API_BASE, fetchFile, request } from "./api";
 import { Badge, Button, DataTable, Drawer, ErrorNote, Field, FormGrid, Heading, Panel, Stat, Tabs, can, pula, useAction, useResource, when } from "./ui/workspace";
 
 // One work queue across the modules with ownership and SLA, the workflow definitions and business calendar behind
@@ -126,7 +126,20 @@ function Queue({ session, notify, resource, go, me, profile }) {
               render: (r) => <Badge tone={PRIORITY_TONE[r.priority] || "blue"}>{label(r.priority)}</Badge>,
             },
             { key: "nextAction", label: "Next action" },
-            { key: "team", label: "Team" },
+            {
+              key: "team",
+              label: "Team",
+              // NS-SH10-001: the definition routes it — outside the entry rule to a supervisor, above the authority
+              // limit to its escalation holders.
+              render: (r) =>
+                r.entryCriteriaMet === false || r.overAuthorityLimit ? (
+                  <span title={(r.entryFailures || []).join("; ")}>
+                    <Badge tone="amber">{r.routedTo}</Badge>
+                  </span>
+                ) : (
+                  r.team
+                ),
+            },
             {
               key: "opened",
               label: "Opened",
@@ -302,12 +315,16 @@ function Workflow({ session, notify, profile }) {
               render: (r) => (
                 <>
                   {r.steps}
-                  {(r.entryCriteria || r.roles || r.requiredEvidence || r.authorityLimit != null) && (
+                  {(r.entryCriteria || r.entryRule || r.roles || r.requiredEvidence || r.evidenceTypes || r.authorityLimit != null) && (
                     <small className="ws-hint">
                       {r.entryCriteria ? " · Entry: " + r.entryCriteria : ""}
+                      {r.entryRule ? " · Entry rule (enforced): " + r.entryRule : ""}
                       {r.roles ? " · Worked by: " + r.roles : ""}
-                      {r.authorityLimit != null ? " · Authority limit: " + r.authorityLimit : ""}
+                      {r.authorityLimit != null
+                        ? " · Authority limit: " + r.authorityLimit + " (above it: " + (r.escalationRoles || "ASSIGN_WORK") + ")"
+                        : ""}
                       {r.requiredEvidence ? " · Evidence: " + r.requiredEvidence : ""}
+                      {r.evidenceTypes ? " · Evidence required on file: " + r.evidenceTypes : ""}
                     </small>
                   )}
                 </>
@@ -418,6 +435,20 @@ function Workflow({ session, notify, profile }) {
                 </Field>
                 <Field label="Required evidence" full>
                   <input value={form.requiredEvidence || ""} onChange={set("requiredEvidence")} maxLength={500} />
+                </Field>
+                {/* NS-SH10-001: the enforced parts. The descriptions above are for people; these are checked. */}
+                <Field
+                  label="Entry rule (enforced)"
+                  hint="Conditions on the work, separated by ; e.g. channel in PORTAL,PHONE; category != Fraud; amount <= 50000"
+                  full
+                >
+                  <input value={form.entryRule || ""} onChange={set("entryRule")} maxLength={500} className="ws-mono" />
+                </Field>
+                <Field label="Above the authority limit (permission codes)" hint="Empty: a supervisor (ASSIGN_WORK)">
+                  <input value={form.escalationRoles || ""} onChange={set("escalationRoles")} maxLength={300} />
+                </Field>
+                <Field label="Evidence required on file (document types)" hint="e.g. ID_COPY — the work is not completed without them">
+                  <input value={form.evidenceTypes || ""} onChange={set("evidenceTypes")} maxLength={300} />
                 </Field>
                 <p className="ws-hint">
                   Saving keeps this version and starts the next. Service cases already open keep the version and SLA they
@@ -720,7 +751,7 @@ function DocumentTemplates({ session, notify, profile }) {
   };
   const preview = async () => {
     try {
-      const response = await fetch("/api/portfolio/document-templates/preview", {
+      const response = await fetch(API_BASE + "/portfolio/document-templates/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.token}` },
         body: JSON.stringify(draft),

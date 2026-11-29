@@ -119,6 +119,7 @@ export default function IntegrationMonitor({ session, notify, profile }) {
           ["dead", "Dead-letter queue"],
           ["interfaces", "Interfaces"],
           ["batches", "Batches"],
+          ["contracts", "Contracts"],
           ["reconciliation", "Reconciliation"],
           ["compensations", "Compensations"],
           ["inbound", "Inbound payments"],
@@ -140,9 +141,11 @@ export default function IntegrationMonitor({ session, notify, profile }) {
       {tab === "batches" && (
         <>
           <BatchReceipts session={session} notify={notify} profile={profile} />
+          <OutboundManifests session={session} />
           <Batches session={session} />
         </>
       )}
+      {tab === "contracts" && <Contracts session={session} notify={notify} profile={profile} />}
       {tab === "reconciliation" && <Reconciliation key={refresh} session={session} />}
       {tab === "compensations" && <Compensations key={refresh} session={session} />}
       {tab === "inbound" && (
@@ -1179,5 +1182,169 @@ function Inbound({ session, notify, profile, onChange }) {
         </p>
       </Panel>
     </>
+  );
+}
+
+/**
+ * NS-SH12-002: every outbound batch's manifest — record count, control total and SHA-256 over its lines. The first
+ * manifest is kept; a batch whose lines no longer give it (or whose header disagrees with its lines) is not verified.
+ */
+function OutboundManifests({ session }) {
+  const rows = useResource(session, "/integration/outbound-manifests", []);
+  return (
+    <Panel
+      title="Outbound batch manifests"
+      subtitle="GL export batches, debit-order collection files, commission bank files and data extracts, each with its count, control total and checksum."
+    >
+      <ErrorNote error={rows.error} />
+      <DataTable
+        rowKey={(r) => r.batchType + r.batchRef}
+        rows={rows.data}
+        loading={rows.loading}
+        empty="No outbound batches yet"
+        searchPlaceholder="Search batch or type…"
+        columns={[
+          { key: "batchType", label: "Type" },
+          { key: "batchRef", label: "Batch" },
+          { key: "interfaceCode", label: "Interface" },
+          { key: "schemaVersion", label: "Schema", render: (r) => r.schemaVersion || "—" },
+          { key: "recordCount", label: "Records", align: "right" },
+          { key: "controlTotal", label: "Control total", align: "right", render: (r) => pula(r.controlTotal) },
+          { key: "checksum", label: "SHA-256", render: (r) => <span className="ws-mono">{String(r.checksum).slice(0, 16)}…</span> },
+          { key: "verified", label: "", render: (r) => <Badge tone={r.verified ? "green" : "red"}>{r.verified ? "Verified" : "Changed since produced"}</Badge> },
+        ]}
+      />
+    </Panel>
+  );
+}
+
+/**
+ * NS-SH12-006: versioned payload contracts per interface with their mapping and sample. A new version must be
+ * backward compatible (no field removed or retyped, new fields optional) and is approved by someone else; payloads are
+ * validated against the active version where they cross the boundary.
+ */
+function Contracts({ session, notify, profile }) {
+  const list = useResource(session, "/integration/contracts", []);
+  const action = useAction(notify);
+  const [check, setCheck] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [result, setResult] = useState(null);
+  const me = session?.username;
+  const manage = can(profile, "MANAGE_INTEGRATION");
+  const validate = async () => {
+    let payload;
+    try {
+      payload = JSON.parse(check.payload);
+    } catch {
+      setResult({ valid: false, errors: ["The payload is not valid JSON."] });
+      return;
+    }
+    const done = await action.run(() =>
+      request(session, "/integration/contracts/" + check.code + "/validation", { method: "POST", body: { payload } }),
+    );
+    if (done) setResult(done.data);
+  };
+  const propose = async () => {
+    let fields;
+    let sample;
+    let mapping;
+    try {
+      fields = JSON.parse(draft.fields);
+      sample = JSON.parse(draft.sample);
+      mapping = draft.mapping.trim() ? JSON.parse(draft.mapping) : undefined;
+    } catch {
+      notify("Fields, mapping and sample must be valid JSON.", "error");
+      return;
+    }
+    const done = await action.run(
+      () => request(session, "/integration/contracts/" + draft.code + "/versions", { method: "POST", body: { description: draft.description, fields, sample, mapping } }),
+      "New version proposed; someone else approves it",
+    );
+    if (done) {
+      setDraft(null);
+      list.reload();
+    }
+  };
+  const approve = async (c) => {
+    const done = await action.run(
+      () => request(session, "/integration/contracts/" + c.code + "/versions/" + c.version + "/approval", { method: "POST" }),
+      c.code + " v" + c.version + " is active",
+    );
+    if (done) list.reload();
+  };
+  return (
+    <Panel title="Interface contracts" subtitle="Each payload crossing an interface has a versioned contract: fields, the mapping to Nsure's names and a sample used as its contract test.">
+      <ErrorNote error={list.error || action.error} />
+      <DataTable
+        rowKey={(c) => c.code + "-" + c.version}
+        rows={list.data}
+        loading={list.loading}
+        columns={[
+          { key: "code", label: "Contract", render: (c) => <span className="ws-mono">{c.code} v{c.version}</span> },
+          { key: "direction", label: "Direction" },
+          { key: "interfaceCode", label: "Interface" },
+          { key: "description", label: "Payload" },
+          { key: "fields", label: "Fields", render: (c) => (c.fields || []).map((f) => f.path + (f.required ? "*" : "")).join(", ") },
+          { key: "compatibility", label: "Compatibility" },
+          { key: "status", label: "Status", render: (c) => <Badge tone={c.status === "ACTIVE" ? "green" : c.status === "DRAFT" ? "amber" : undefined}>{c.status}</Badge> },
+          {
+            key: "act",
+            label: "",
+            render: (c) => (
+              <div className="ws-row-actions">
+                {c.status === "ACTIVE" && (
+                  <Button variant="secondary" onClick={() => { setResult(null); setCheck({ code: c.code, payload: JSON.stringify(c.sample, null, 2) }); }}>
+                    Validate a payload
+                  </Button>
+                )}
+                {c.status === "ACTIVE" && manage && (
+                  <Button variant="ghost" onClick={() => setDraft({ code: c.code, description: c.description, fields: JSON.stringify(c.fields, null, 1), mapping: c.mapping ? JSON.stringify(c.mapping) : "", sample: JSON.stringify(c.sample, null, 1) })}>
+                    New version
+                  </Button>
+                )}
+                {c.status === "DRAFT" && manage && c.proposedBy !== me && (
+                  <Button variant="secondary" busy={action.busy} onClick={() => approve(c)}>Approve</Button>
+                )}
+                {c.status === "DRAFT" && c.proposedBy === me && <small className="ws-hint">Needs another approver</small>}
+              </div>
+            ),
+          },
+        ]}
+      />
+      {check && (
+        <Drawer title={"Validate against " + check.code} onClose={() => setCheck(null)} size="lg">
+          <FormGrid submitLabel="Validate" busy={action.busy} onSubmit={validate}>
+            <Field label="Payload (JSON)" full>
+              <textarea rows={10} className="ws-mono" value={check.payload} onChange={(e) => setCheck({ ...check, payload: e.target.value })} />
+            </Field>
+          </FormGrid>
+          {result && (
+            <div role="status">
+              <Badge tone={result.valid ? "green" : "red"}>{result.valid ? "Conforms to v" + result.version : "Does not conform"}</Badge>
+              {(result.errors || []).length > 0 && <ul>{result.errors.map((e) => <li key={e}>{e}</li>)}</ul>}
+              {result.mapped && <pre className="ws-mono">{JSON.stringify(result.mapped, null, 2)}</pre>}
+            </div>
+          )}
+        </Drawer>
+      )}
+      {draft && (
+        <Drawer title={"New version of " + draft.code} description="Refused if not backward compatible: publish a breaking change as a new contract code." size="lg" onClose={() => setDraft(null)}>
+          <FormGrid submitLabel="Propose" busy={action.busy} error={action.error} onSubmit={propose}>
+            <Field label="Description" full>
+              <input value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+            </Field>
+            <Field label="Fields (JSON: path, type, required)" full>
+              <textarea rows={8} className="ws-mono" value={draft.fields} onChange={(e) => setDraft({ ...draft, fields: e.target.value })} />
+            </Field>
+            <Field label="Mapping (JSON: partner field → Nsure field)" full>
+              <input className="ws-mono" value={draft.mapping} onChange={(e) => setDraft({ ...draft, mapping: e.target.value })} />
+            </Field>
+            <Field label="Sample payload (the contract test)" full>
+              <textarea rows={6} className="ws-mono" value={draft.sample} onChange={(e) => setDraft({ ...draft, sample: e.target.value })} />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
+    </Panel>
   );
 }

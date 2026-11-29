@@ -266,3 +266,25 @@ div.alerts-item {
 /* NS-SH10-003 delegated approval authority list. */
 .access-delegations { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .access-delegations li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* NS-UX-004: before/after values and the effect of a change waiting for approval. */
+.approval-impact-changes {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  margin-bottom: 0.35rem;
+}
+.approval-impact-changes th,
+.approval-impact-changes td {
+  padding: 0.15rem 0.6rem 0.15rem 0;
+  text-align: left;
+  vertical-align: top;
+}
+.approval-impact-changes thead th {
+  color: var(--muted, #6b7280);
+  font-weight: 500;
+}
+.approval-impact-effects {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+}

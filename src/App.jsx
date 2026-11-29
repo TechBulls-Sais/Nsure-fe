@@ -130,6 +130,7 @@ import { closeSession, fetchFile, openSession, request, setUnauthorizedHandler, 
 import { PAGE_ACCESS, canDo, canOpen, isWorkspacePage, landingPage } from "./access";
 import "./access.css";
 import { can, DataTable, Tabs, ThemeSwitch, when } from "./ui/workspace";
+import { LanguageSwitch, useI18n } from "./i18n";
 import "./new-business.css";
 import { CustomFieldInputs, PolicyAttributesPanel, cleanValues, usePolicyForm } from "./configuration/PolicyFields";
 import { PayoutExceptionQueue } from "./PayoutInstructions";
@@ -830,6 +831,8 @@ function PasswordRecovery() {
 
 export default function App() {
   const insurer = useInsurer();
+  // NS-UX-003: navigation labels from the message catalogue in the chosen language.
+  const { t } = useI18n();
   const [session, setSession] = useState(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem("nsure-session") || "null");
@@ -1016,7 +1019,16 @@ export default function App() {
   const allowed = (item) => canOpen(profile, item[0]);
   const visibleGroups = navGroups
     .map((g) => (g.items ? { ...g, items: g.items.filter(allowed) } : g))
-    .filter((g) => (g.item ? allowed(g.item) : g.items.length > 0));
+    .filter((g) => (g.item ? allowed(g.item) : g.items.length > 0))
+    .map((g) =>
+      g.item
+        ? { ...g, item: [g.item[0], t("nav." + g.item[0], g.item[1]), g.item[2]] }
+        : {
+            ...g,
+            label: t("navgroup." + g.key, g.label),
+            items: g.items.map(([key, label, icon]) => [key, t("nav." + key, label), icon]),
+          },
+    );
   const menuItems = visibleGroups.flatMap((g) => (g.item ? [g.item] : g.items));
   // The page to show. Overview is the home page: a user without READ_DASHBOARD, or on an address that is no
   // workspace page, lands on the first page they can open. Any other page they cannot open shows "no access".
@@ -1061,7 +1073,7 @@ export default function App() {
   }, [activeGroup]);
   const activeName =
     menuItems.find((n) => n[0] === view)?.[1] ||
-    (view === "settings" ? "Settings" : view === "overview" ? "Overview" : "No access");
+    (view === "settings" ? t("ui.settings", "Settings") : view === "overview" ? t("nav.overview", "Overview") : "No access");
   // Staff alerts: loaded with the profile and every minute after, and again when the bell opens.
   const loadAlerts = React.useCallback(() => {
     if (!session) return;
@@ -2260,11 +2272,11 @@ export default function App() {
             }}
           >
             <Icon name="Settings2" />
-            Settings
+            {t("ui.settings", "Settings")}
           </a>
           <button type="button" className="nav-item" onClick={logout}>
             <Icon name="LogIn" />
-            Customer sign-in
+            {t("ui.customerSignIn", "Customer sign-in")}
           </button>
           <div className="user-profile">
             <span className="avatar">
@@ -2294,7 +2306,7 @@ export default function App() {
             <Icon name="Menu" />
           </button>
           <div className="breadcrumb">
-            <span>Workspace</span> <Icon name="ChevronRight" small />
+            <span>{t("ui.workspace", "Workspace")}</span> <Icon name="ChevronRight" small />
             <strong>{activeName}</strong>
           </div>
           <div className="topbar-actions">
@@ -2304,9 +2316,10 @@ export default function App() {
               aria-label="Open command palette"
             >
               <Icon name="Search" small />
-              <span>Ask or jump to anything…</span>
+              <span>{t("ui.search", "Ask or jump to anything…")}</span>
               <kbd>⌘ K</kbd>
             </button>
+            <LanguageSwitch />
             <ThemeSwitch compact />
             <div className="alerts-menu" ref={alertsRef}>
               <button

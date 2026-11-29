@@ -16,7 +16,7 @@ import { request } from "../api";
 import { useTheme } from "./theme";
 import "./workspace.css";
 import "./kit.css";
-import { CURRENCY } from "../data";
+import { CURRENCY, MINOR_UNITS } from "../data";
 
 export { Dialog, Drawer, useConfirm } from "./overlay";
 
@@ -48,8 +48,8 @@ export const can = (profile, code) =>
 export const pula = (value) =>
   CURRENCY + " " +
   Number(value || 0).toLocaleString("en-GB", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: MINOR_UNITS,
+    maximumFractionDigits: MINOR_UNITS,
   });
 
 // The API sends LocalDateTime in the server's own (insurer business) timezone, so it is shown as given.

@@ -11,19 +11,22 @@ import { ConfirmProvider } from "./ui/overlay";
 import { applyTheme } from "./ui/theme";
 import { ToastProvider } from "./ui/toast";
 import { OfflineBanner, registerServiceWorker } from "./offline";
+import { I18nProvider } from "./i18n";
 
 applyTheme();
 registerServiceWorker();
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <MotionProvider>
-      <ToastProvider>
-        <ConfirmProvider>
-          <OfflineBanner />
-          <App />
-        </ConfirmProvider>
-      </ToastProvider>
-    </MotionProvider>
+    <I18nProvider>
+      <MotionProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <OfflineBanner />
+            <App />
+          </ConfirmProvider>
+        </ToastProvider>
+      </MotionProvider>
+    </I18nProvider>
   </React.StrictMode>,
 );
