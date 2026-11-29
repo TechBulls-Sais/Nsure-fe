@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Download, Filter, RefreshCw, X } from "lucide-react";
 import { request } from "./api";
+import { featureOn, useFeatures } from "./features";
 import {
   Badge,
   Button,
@@ -76,6 +77,8 @@ export default function ManagementReports({ session, notify }) {
   const [domain, setDomain] = useState("ALL");
   const [drill, setDrill] = useState(null);
   const action = useAction(notify);
+  // NS-REL-001: exports follow the reports.export feature flag (by role); the backend refuses them too.
+  const exportsOn = featureOn(useFeatures(session), "reports.export");
   const sections = (report.data?.sections || []).filter((s) => domain === "ALL" || s.domain === domain);
   const dims = report.data?.dimensionValues || {};
   const set = (k) => (e) => setDraft({ ...draft, [k]: e.target.value });
@@ -226,7 +229,7 @@ export default function ManagementReports({ session, notify }) {
               </>
             }
             action={
-              !section.error && (
+              !section.error && exportsOn && (
                 <Button variant="secondary" icon={Download} busy={action.busy} onClick={() => exportSection(section)}>
                   Export CSV
                 </Button>
@@ -355,6 +358,7 @@ function Reconciliation({ lines }) {
 }
 
 function DrillDrawer({ session, notify, metric, filters, onClose }) {
+  const exportsOn = featureOn(useFeatures(session), "reports.export");
   const qs = query({ ...filters, key: metric.drill });
   const rows = useResource(session, metric.drill ? "/reports/drill?" + qs : null);
   const dictionary = useResource(session, !metric.drill && metric.key ? "/platform/metrics" : null, []);
@@ -421,7 +425,7 @@ function DrillDrawer({ session, notify, metric, filters, onClose }) {
               (d.filters.length ? "Filters: " + d.filters.join(" · ") : "")
           }
           action={
-            d && (
+            d && exportsOn && (
               <Button variant="secondary" icon={Download} busy={action.busy} onClick={exportRows}>
                 Export CSV
               </Button>

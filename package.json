@@ -17,7 +17,9 @@
     "test:cache": "node scripts/request-cache-test.mjs",
     "test:ui": "node scripts/ui-audit.cjs",
     "test:ui-workflows": "node scripts/workflow-ui-audit.cjs",
-    "test:all": "node scripts/landing-smoke.cjs && node scripts/smoke.cjs && node scripts/intelligence-smoke.cjs && node scripts/select-smoke.cjs && node scripts/product-config-smoke.cjs"
+    "test:all": "node scripts/landing-smoke.cjs && node scripts/smoke.cjs && node scripts/intelligence-smoke.cjs && node scripts/select-smoke.cjs && node scripts/product-config-smoke.cjs",
+    "test:a11y": "node scripts/a11y-audit.cjs",
+    "test:a11y:public": "node scripts/a11y-audit.cjs --public"
   },
   "dependencies": {
     "@radix-ui/react-select": "^2.3.7",
@@ -29,6 +31,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
+    "axe-core": "^4.10.3",
     "prettier": "^3.9.9",
     "vite": "^7.1.7"
   }

@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { request, uploadFile } from "./api";
+import { featureOn, useFeatures } from "./features";
 import { money, CURRENCY } from "./data";
 import "./customer-policies.css";
 import CoveredLives, { LifeCoverList, completeLives, livesBody, useLifeQuote } from "./CoveredLives";
@@ -324,9 +325,14 @@ export default function CustomerPortal({
     return [{ id: "all", label: "All cover", icon: Grid2X2 }, ...byKey.values()];
   }, [products]);
 
+  // NS-REL-001: a product outside the portal.quote feature flag's scope is not offered in the portal.
+  const features = useFeatures(session);
   const visibleProducts = useMemo(
-    () => (need === "all" ? products : products.filter((product) => product.need === need)),
-    [need, products],
+    () =>
+      (need === "all" ? products : products.filter((product) => product.need === need)).filter((product) =>
+        featureOn(features, "portal.quote", product.name),
+      ),
+    [need, products, features],
   );
   const productByName = useMemo(
     () => Object.fromEntries(products.map((product) => [product.name, product])),

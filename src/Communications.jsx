@@ -1521,7 +1521,13 @@ function Inbound({ session, notify, profile }) {
   const methods = useResource(session, "/communications/inbound/verification-methods", []);
   const action = useAction(notify);
   const [assigning, setAssigning] = useState(null);
+  const [files, setFiles] = useState(null);
   const manage = can(profile, "MANAGE_COMMUNICATION");
+  // NS-SH09B-006: a message's attachments, each validated and held in quarantine (or refused with the reason).
+  const showFiles = async (r) => {
+    const done = await action.run(() => request(session, `/communications/inbound/${r.id}/attachments`));
+    if (done) setFiles({ message: r, rows: done.data });
+  };
   const me = profile?.username;
   // AT-SH09B-03: an unverified sender is a verification task; it is linked only once someone records how they checked.
   const assign = async () => {
@@ -1591,10 +1597,13 @@ function Inbound({ session, notify, profile }) {
             {
               key: "act",
               label: "",
-              render: (r) =>
-                r.status === "TRIAGE" &&
-                manage && (
-                  <span className="ws-row-actions">
+              render: (r) => (
+                <span className="ws-row-actions">
+                  <Button variant="secondary" onClick={() => showFiles(r)}>
+                    Attachments
+                  </Button>
+                  {r.status === "TRIAGE" && manage && (
+                  <>
                     {!r.taskOwner && (
                       <Button variant="secondary" busy={action.busy} onClick={() => own(r, false)}>
                         Take
@@ -1611,12 +1620,39 @@ function Inbound({ session, notify, profile }) {
                     >
                       Verify and link
                     </Button>
-                  </span>
-                ),
+                  </>
+                  )}
+                </span>
+              ),
             },
           ]}
         />
       </Panel>
+      {files && (
+        <Drawer
+          title={"Attachments · " + files.message.sender}
+          description="Checked like any upload (PDF, JPG or PNG by content, at most 10 MB) and held in quarantine until a person releases them under Documents. An unverified sender's files move to the case once the sender is verified."
+          onClose={() => setFiles(null)}
+        >
+          <DataTable
+            rows={files.rows}
+            rowKey={(a) => a.id}
+            searchFrom={99}
+            empty="No attachments on this message"
+            columns={[
+              { key: "fileName", label: "File" },
+              { key: "sizeBytes", label: "Bytes", align: "right" },
+              {
+                key: "outcome",
+                label: "Outcome",
+                render: (a) => <Badge tone={a.outcome === "REFUSED" ? "red" : a.quarantineStatus === "RELEASED" ? "green" : "amber"}>{a.outcome === "REFUSED" ? "Refused" : "Quarantine: " + (a.quarantineStatus || "").toLowerCase()}</Badge>,
+              },
+              { key: "where", label: "Held on", render: (a) => (a.ownerRef ? a.ownerRef : "—") },
+              { key: "reason", label: "Reason", render: (a) => a.reason || "—" },
+            ]}
+          />
+        </Drawer>
+      )}
       {assigning && (
         <Drawer
           title="Who sent this?"
