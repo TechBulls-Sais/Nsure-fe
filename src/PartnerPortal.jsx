@@ -377,6 +377,7 @@ export default function PartnerPortal({ session, notify }) {
               ]}
             />
           </Panel>
+          <LenderCertificates session={session} action={action} />
           <Panel title="Premium refunds">
             <DataTable
               rows={p.refunds}
@@ -654,6 +655,71 @@ export default function PartnerPortal({ session, notify }) {
       )}
     </>
   );
+}
+
+/**
+ * WS-LENDER: the lender's own borrowers' certificates (group credit and individual credit life) with each
+ * certificate and the whole cover schedule as a PDF. Another lender's borrower is never listed or downloadable.
+ */
+function LenderCertificates({ session, action }) {
+  const certificates = useResource(session, "/ops/portal/lender/certificates", []);
+  const rows = certificates.data || [];
+  return (
+    <Panel
+      title="Borrower certificates"
+      subtitle="Cover certificates of your borrowers: what is covered, for how much and until when. Identity numbers are masked."
+      action={
+        <Button variant="secondary" icon={Download} onClick={() => savePdf(session, "/ops/portal/lender/cover-schedule", "cover-schedule.pdf", action)}>
+          Cover schedule (PDF)
+        </Button>
+      }
+    >
+      <ErrorNote error={certificates.error} />
+      <DataTable
+        rows={rows}
+        loading={certificates.loading}
+        rowKey={(r) => r.certificateNo}
+        empty="No certificates yet"
+        emptyDetail="Certificates appear once your borrowers' loans are on cover."
+        columns={[
+          { key: "certificateNo", label: "Certificate" },
+          { key: "kind", label: "Cover", render: (r) => (r.kind === "GROUP_CREDIT" ? `Group credit ${r.schemeRef}` : "Individual credit life") },
+          { key: "borrowerName", label: "Borrower" },
+          { key: "lenderLoanId", label: "Loan id" },
+          { key: "coverAmount", label: "Cover", align: "right", render: (r) => pula(r.coverAmount) },
+          { key: "coverEndDate", label: "Cover to", render: (r) => r.coverEndDate || "—" },
+          { key: "status", label: "Status", render: (r) => <Badge tone={r.status === "ACTIVE" ? "green" : "amber"}>{label(r.status)}</Badge> },
+          {
+            key: "pdf",
+            label: "",
+            render: (r) => (
+              <Button
+                variant="ghost"
+                icon={Download}
+                onClick={() =>
+                  savePdf(session, "/ops/portal/lender/certificates/" + encodeURIComponent(r.certificateNo) + "/document", "certificate-" + r.certificateNo + ".pdf", action)
+                }
+              >
+                Certificate
+              </Button>
+            ),
+          },
+        ]}
+      />
+    </Panel>
+  );
+}
+
+async function savePdf(session, path, name, action) {
+  await action.run(async () => {
+    const blob = await fetchFile(session, path);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 500);
+    return true;
+  });
 }
 
 /** NS-UX-002: saves the results file of one of the employer's own census batches. */
