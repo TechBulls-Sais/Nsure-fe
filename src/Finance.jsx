@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { FileDown, RefreshCw, Upload } from "lucide-react";
 import { request } from "./api";
+import { MandateAccountChange } from "./PaymentDetails";
 import {
   Badge,
   Button,
@@ -2331,15 +2332,21 @@ function MandatePanel({ session, notify, profile, account, onChange }) {
       </div>
       {manage && (
         <span className="ws-row-actions">
-          <Button variant="secondary" onClick={() => setForm({ channel: "DEBIT_ORDER", institution: "", accountNumber: "", accountHolder: "", debitDay: "" })}>
-            {m ? "Replace mandate" : "Add mandate"}
-          </Button>
+          {/* NS-SH01-005: a live mandate's account changes only through the account change below. */}
+          {!m && (
+            <Button variant="secondary" onClick={() => setForm({ channel: "DEBIT_ORDER", institution: "", accountNumber: "", accountHolder: "", debitDay: "" })}>
+              Add mandate
+            </Button>
+          )}
           {m && (
             <Button variant="secondary" onClick={() => setCancelling("")}>
               Cancel mandate
             </Button>
           )}
         </span>
+      )}
+      {m && (
+        <MandateAccountChange session={session} notify={notify} profile={profile} mandate={m} policyRef={account.policyRef} onChange={onChange} />
       )}
       {form && (
         <Drawer title={"Payment mandate for " + account.policyRef} description="Collection runs pull the premium from this account or wallet. It replaces any mandate on file." onClose={() => setForm(null)}>

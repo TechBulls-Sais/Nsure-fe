@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { BadgeCheck, Banknote, FileText, Link2, Plus, UserPlus } from "lucide-react";
 import { request } from "./api";
+import { CommissionSplits, IntermediaryEvidence, Overrides, Persistency, Reconciliation } from "./CommissionStructure";
 import {
   Badge,
   Button,
@@ -85,8 +86,16 @@ export default function Distribution({ session, notify, profile }) {
           ["statements", "Statements"],
           ["batches", "Payment batches"],
           ["agreements", "Agreements"],
+          ["splits", "Splits"],
+          ["overrides", "Overrides"],
+          ["persistency", "Persistency"],
+          ["reconciliation", "Reconciliation"],
         ]}
       />
+      {tab === "splits" && <CommissionSplits session={session} notify={notify} profile={profile} intermediaries={list} />}
+      {tab === "overrides" && <Overrides session={session} notify={notify} profile={profile} intermediaries={list} />}
+      {tab === "persistency" && <Persistency session={session} notify={notify} profile={profile} />}
+      {tab === "reconciliation" && <Reconciliation session={session} />}
       {tab === "exceptions" && <CommissionExceptions session={session} notify={notify} profile={profile} />}
       {tab === "batches" && <PaymentBatches session={session} notify={notify} profile={profile} onChange={statements.reload} />}
       {tab === "agreements" && <Agreements session={session} notify={notify} profile={profile} intermediaries={list} />}
@@ -123,6 +132,7 @@ export default function Distribution({ session, notify, profile }) {
 const blankAppointment = () => ({
   name: "",
   type: "AGENT",
+  level: "STANDARD",
   licenceNumber: "",
   appointmentExpiry: inYears(1),
   parentRef: "",
@@ -144,7 +154,8 @@ function Intermediaries({ session, notify, profile, resource }) {
   const appoint = useAction(notify);
   const update = useAction(notify);
   const confirm = useConfirm();
-  const brokers = (resource.data || []).filter((i) => i.type === "BROKER");
+  // NS-SH06-006: any intermediary may have an upline (a principal agent or a broker), which sees its downline.
+  const brokers = resource.data || [];
 
   const save = async () => {
     const body = { ...form };
@@ -165,12 +176,12 @@ function Intermediaries({ session, notify, profile, resource }) {
       return;
     }
     setSelected(row);
-    setChange({ status: row.status, reason: "", appointmentExpiry: row.appointmentExpiry });
+    setChange({ status: row.status, reason: "", appointmentExpiry: row.appointmentExpiry, level: row.level || "STANDARD" });
     update.setError("");
   };
 
   const saveChange = async () => {
-    const body = { appointmentExpiry: change.appointmentExpiry };
+    const body = { appointmentExpiry: change.appointmentExpiry, level: change.level };
     if (change.status !== selected.status || change.reason) {
       body.status = change.status;
       if (change.reason) body.reason = change.reason;
@@ -207,7 +218,12 @@ function Intermediaries({ session, notify, profile, resource }) {
     );
     if (done) {
       setSelected(done.data);
-      setChange({ status: done.data.status, reason: "", appointmentExpiry: done.data.appointmentExpiry });
+      setChange({
+        status: done.data.status,
+        reason: "",
+        appointmentExpiry: done.data.appointmentExpiry,
+        level: done.data.level || "STANDARD",
+      });
       resource.reload();
     }
   };
@@ -246,7 +262,14 @@ function Intermediaries({ session, notify, profile, resource }) {
                 required
               />
             </Field>
-            <Field label="Reports to (broker)" hint="Optional">
+            <Field label="Level" hint="Commission rules may key on the level (NS-SH06-002)">
+              <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}>
+                <option value="STANDARD">Standard</option>
+                <option value="SENIOR">Senior</option>
+                <option value="PRINCIPAL">Principal</option>
+              </select>
+            </Field>
+            <Field label="Reports to (upline)" hint="Optional">
               <select value={form.parentRef} onChange={(e) => setForm({ ...form, parentRef: e.target.value })}>
                 <option value="">None</option>
                 {brokers.map((b) => (
@@ -289,6 +312,7 @@ function Intermediaries({ session, notify, profile, resource }) {
             { key: "ref", label: "Ref" },
             { key: "name", label: "Name" },
             { key: "type", label: "Type", render: (r) => (r.type === "BROKER" ? "Broker" : "Agent") },
+            { key: "level", label: "Level", render: (r) => r.level || "STANDARD" },
             { key: "licenceNumber", label: "Licence" },
             {
               key: "status",
@@ -332,6 +356,13 @@ function Intermediaries({ session, notify, profile, resource }) {
                   <option value="LAPSED">Lapsed</option>
                 </select>
               </Field>
+              <Field label="Level">
+                <select value={change.level} onChange={(e) => setChange({ ...change, level: e.target.value })}>
+                  <option value="STANDARD">Standard</option>
+                  <option value="SENIOR">Senior</option>
+                  <option value="PRINCIPAL">Principal</option>
+                </select>
+              </Field>
               <Field label="Appointment expiry">
                 <input
                   type="date"
@@ -353,6 +384,7 @@ function Intermediaries({ session, notify, profile, resource }) {
               </Field>
             </FormGrid>
           )}
+          <IntermediaryEvidence key={selected.ref} session={session} notify={notify} profile={profile} intermediary={selected} />
         </Drawer>
       )}
     </>
@@ -368,9 +400,13 @@ function Rules({ session, notify, profile }) {
   const action = useAction(notify);
   const names = (products.data || []).map((p) => p.name);
 
+  const agreements = useResource(session, "/distribution/agreements", []);
   const save = async () => {
+    const body = { ...form };
+    if (!body.intermediaryLevel) delete body.intermediaryLevel;
+    if (!body.agreementRef) delete body.agreementRef;
     const done = await action.run(
-      () => request(session, "/distribution/commission-rules", { method: "POST", body: form }),
+      () => request(session, "/distribution/commission-rules", { method: "POST", body }),
       "Commission rule added",
     );
     if (done) {
@@ -407,6 +443,32 @@ function Rules({ session, notify, profile }) {
               >
                 <option value="AGENT">Agent</option>
                 <option value="BROKER">Broker</option>
+              </select>
+            </Field>
+            <Field label="Intermediary level" hint="Empty: any level (NS-SH06-002)">
+              <select value={form.intermediaryLevel} onChange={(e) => setForm({ ...form, intermediaryLevel: e.target.value })}>
+                <option value="">Any level</option>
+                <option value="STANDARD">Standard</option>
+                <option value="SENIOR">Senior</option>
+                <option value="PRINCIPAL">Principal</option>
+              </select>
+            </Field>
+            <Field label="Premium basis" hint="Annualised: initial commission on a year's premium, paid on the first">
+              <select value={form.premiumBasis} onChange={(e) => setForm({ ...form, premiumBasis: e.target.value })}>
+                <option value="COLLECTED">Collected premium</option>
+                <option value="ANNUALISED">Annualised premium</option>
+              </select>
+            </Field>
+            <Field label="Agreement version" hint="Empty: any agreement">
+              <select value={form.agreementRef} onChange={(e) => setForm({ ...form, agreementRef: e.target.value })}>
+                <option value="">Any agreement</option>
+                {(agreements.data || [])
+                  .filter((a) => a.status !== "SUPERSEDED")
+                  .map((a) => (
+                    <option key={a.ref} value={a.ref}>
+                      {a.ref} v{a.version} · {a.intermediaryName} ({a.status})
+                    </option>
+                  ))}
               </select>
             </Field>
             <Field label="First-premium rate (%)">
@@ -453,6 +515,9 @@ function Rules({ session, notify, profile }) {
                 setForm({
                   product: "",
                   intermediaryType: "AGENT",
+                  intermediaryLevel: "",
+                  premiumBasis: "COLLECTED",
+                  agreementRef: "",
                   initialRatePercent: "",
                   renewalRatePercent: "",
                   effectiveFrom: today(),
@@ -475,6 +540,13 @@ function Rules({ session, notify, profile }) {
           columns={[
             { key: "product", label: "Product" },
             { key: "intermediaryType", label: "Type", render: (r) => (r.intermediaryType === "BROKER" ? "Broker" : "Agent") },
+            { key: "intermediaryLevel", label: "Level", render: (r) => r.intermediaryLevel || "Any" },
+            { key: "premiumBasis", label: "Basis", render: (r) => (r.premiumBasis === "ANNUALISED" ? "Annualised" : "Collected") },
+            {
+              key: "agreementRef",
+              label: "Agreement",
+              render: (r) => (r.agreementRef ? r.agreementRef + " v" + r.agreementVersion : "Any"),
+            },
             {
               key: "initialRatePercent",
               label: "First premium",

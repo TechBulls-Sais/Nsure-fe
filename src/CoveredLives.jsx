@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
+import { withPricingInputs } from "./pricingInputs";
 import { request } from "./api";
 import { money, CURRENCY } from "./data";
 import "./covered-lives.css";
@@ -48,7 +49,8 @@ export function useLifeQuote(session, path, body, enabled) {
     setState((s) => ({ ...s, loading: true }));
     const timer = window.setTimeout(async () => {
       try {
-        const result = await request(session, path, { method: "POST", body: JSON.parse(key) });
+        // NS-SH03-001: the explicit pricing inputs in force are sent, never left for the server to assume.
+        const result = await request(session, path, { method: "POST", body: await withPricingInputs(session, JSON.parse(key)) });
         if (live) setState({ quote: result.data, error: "", loading: false });
       } catch (err) {
         if (live) setState({ quote: null, error: err.message, loading: false });

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { FileSignature, Plus, Save, X } from "lucide-react";
+import { withPricingInputs } from "./pricingInputs";
 import { request } from "./api";
 import { Badge, Button, DataTable, ErrorNote, Panel, can, pula, useAction, useResource, when } from "./ui/workspace";
 import { OptionPicker } from "./SavingsAndOptions";
@@ -90,7 +91,8 @@ export function QuoteComparison({ session, customers = [], products = [], notify
     if (!customerRef) return undefined;
     picks.forEach((p) => {
       const key = keyOf(p);
-      request(session, "/portfolio/quote", { method: "POST", body: { customerRef, ...inputs(p) } })
+      withPricingInputs(session, { customerRef, ...inputs(p) })
+        .then((body) => request(session, "/portfolio/quote", { method: "POST", body }))
         .then((r) => live && setPrices((all) => ({ ...all, [key]: { quote: r.data } })))
         .catch((e) => live && setPrices((all) => ({ ...all, [key]: { error: e.message } })));
     });
