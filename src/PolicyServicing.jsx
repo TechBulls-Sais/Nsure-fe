@@ -20,6 +20,7 @@ import {
   when,
 } from "./ui/workspace";
 import { CURRENCY } from "./data";
+import { CorrectionsPanel, CoverAndService, EligibilityAndRiders, RidersPanel, partyOf } from "./ServicingExtras";
 
 // IL03 policy administration and IL04 family administration: previewed endorsements, dated insured lives,
 // contractual benefits the product defines, reinstatements and reasoned terminations.
@@ -33,6 +34,9 @@ const TYPE_LABEL = {
   REMOVE_LIFE: "Remove an insured life",
   REPLACE_LIFE: "Replace an insured life",
   CONTACT: "Change contact details",
+  RIDER: "Add a rider",
+  RIDER_REMOVAL: "Remove a rider",
+  BENEFICIARY: "Add a beneficiary",
 };
 const ROUTE = {
   APPLY: ["Applies immediately", "green"],
@@ -46,6 +50,7 @@ const END_STATUS = {
   REFERRED_UNDERWRITING: ["With underwriting", "amber"],
   IMPACT_REVIEW: ["Impact review", "red"],
   REJECTED: ["Rejected", undefined],
+  REVERSED: ["Reversed", undefined],
 };
 const BEN_STATUS = { DUE: ["Due", "amber"], APPROVED: ["Approved", "blue"], PAID: ["Paid", "green"], DECLINED: ["Declined", undefined] };
 const BENEFIT = {
@@ -70,6 +75,11 @@ const badge = (map, key) => {
   return <Badge tone={tone}>{label}</Badge>;
 };
 const today = () => new Date().toISOString().slice(0, 10);
+const REVIEW_TYPE = {
+  CHILD_AGE_LIMIT: "Child age limit",
+  AGE_CESSATION: "Cover cessation age",
+  ELIGIBILITY_REVIEW: "Student / disability basis to confirm",
+};
 const signed = (v) => (Number(v) > 0 ? "+" : "") + pula(v);
 
 export default function PolicyServicing({ session, notify, profile }) {
@@ -313,6 +323,10 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
               </Badge>
             </div>
             <div>
+              <small>Service</small>
+              <Badge tone={v.serviceCases?.state === "OPEN" ? "amber" : "green"}>{p.serviceStatus || "No open service work"}</Badge>
+            </div>
+            <div>
               <small>Sum assured</small>
               <strong>{pula(p.sumAssured)}</strong>
             </div>
@@ -451,6 +465,8 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                   ),
                 },
                 { key: "relationship", label: "Relationship" },
+                // NS-IL04-001: the life's party record and dated relationship; NS-IL04-005: an approved basis.
+                { key: "partyRef", label: "Party · relationship dates", render: (r) => partyOf(r) },
                 { key: "ageNow", label: "Age", align: "right", render: (r) => r.ageNow ?? "—" },
                 { key: "coverAmount", label: "Cover", align: "right", render: (r) => pula(r.coverAmount) },
                 {
@@ -565,6 +581,20 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
             )}
           </Panel>
 
+          <CoverAndService v={v} />
+
+          <RidersPanel
+            v={v}
+            canAct={manage && inForce}
+            onAdd={() =>
+              startEndorsement("RIDER", {
+                riderCode: (v.riderOptions || []).find((o) => !(v.riders || []).some((r) => r.status === "ACTIVE" && r.riderCode === o.code))?.code || "",
+                coverAmount: "",
+              })
+            }
+            onRemove={(r) => startEndorsement("RIDER_REMOVAL", { riderCode: r.riderCode })}
+          />
+
           <Panel title="Cover history" subtitle="Sum assured and premium over time: at issue, then after each applied change.">
             <DataTable
               rows={coverHistory}
@@ -579,7 +609,22 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
             />
           </Panel>
 
-          <Panel title="Beneficiary history" subtitle="Every designation the policy has had, current and removed.">
+          <Panel
+            title="Beneficiary history"
+            subtitle="Every designation the policy has had, current and removed."
+            action={
+              manage &&
+              inForce && (
+                <Button
+                  variant="secondary"
+                  icon={Plus}
+                  onClick={() => startEndorsement("BENEFICIARY", { fullName: "", relationship: "", partyRef: "", primary: false })}
+                >
+                  Add beneficiary
+                </Button>
+              )
+            }
+          >
             <DataTable
               rows={v.beneficiaryHistory || []}
               rowKey={(r, i) => r.fullName + i}
@@ -632,6 +677,8 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
               ]}
             />
           </Panel>
+
+          <CorrectionsPanel session={session} notify={notify} profile={profile} policyRef={policyRef} v={v} onChange={view.reload} />
 
           <Panel
             title="Contractual benefits"
@@ -692,7 +739,7 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                 searchFrom={99}
                 columns={[
                   { key: "lifeName", label: "Life" },
-                  { key: "reviewType", label: "Review", render: (r) => (r.reviewType === "CHILD_AGE_LIMIT" ? "Child age limit" : "Cover cessation age") },
+                  { key: "reviewType", label: "Review", render: (r) => REVIEW_TYPE[r.reviewType] || r.reviewType },
                   { key: "dueDate", label: "Due" },
                   { key: "status", label: "Status" },
                   { key: "note", label: "Note" },
@@ -849,6 +896,72 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                     <input value={form.lifeName || ""} disabled />
                   </Field>
                 )}
+                {form.type === "RIDER" && (
+                  <>
+                    <Field label="Rider" full>
+                      <select value={form.riderCode || ""} onChange={set("riderCode")} required>
+                        <option value="">Choose a rider this product offers</option>
+                        {(v.riderOptions || []).map((o) => (
+                          <option key={o.code} value={o.code}>
+                            {o.name} ({o.code}) ·{" "}
+                            {o.rateBasis === "FLAT" ? pula(o.flatPremium) + " a month" : "rated per 1,000 of cover"}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    {(v.riderOptions || []).find((o) => o.code === form.riderCode)?.rateBasis === "PER_MILLE" && (
+                      <Field
+                        label={"Rider cover (" + CURRENCY + ")"}
+                        hint={(() => {
+                          const o = v.riderOptions.find((x) => x.code === form.riderCode);
+                          return (o.minCover != null ? pula(o.minCover) : "") + (o.maxCover != null ? " to " + pula(o.maxCover) : "") + (o.defaultCover != null ? " · default " + pula(o.defaultCover) : "");
+                        })()}
+                      >
+                        <input type="number" min="1" value={form.coverAmount || ""} onChange={set("coverAmount")} />
+                      </Field>
+                    )}
+                    <small className="ws-hint full">The premium is rated from the product's rider rates; preview to see it.</small>
+                  </>
+                )}
+                {form.type === "RIDER_REMOVAL" && (
+                  <Field label="Rider to remove" full>
+                    <select value={form.riderCode || ""} onChange={set("riderCode")} required>
+                      <option value="">Choose a rider in force</option>
+                      {(v.riders || [])
+                        .filter((r) => r.status === "ACTIVE")
+                        .map((r) => (
+                          <option key={r.id} value={r.riderCode}>
+                            {(r.name || r.riderCode) + " · " + pula(r.monthlyPremium) + " a month"}
+                          </option>
+                        ))}
+                    </select>
+                  </Field>
+                )}
+                {form.type === "BENEFICIARY" && (
+                  <>
+                    <Field label="Beneficiary's full name">
+                      <input value={form.fullName || ""} onChange={set("fullName")} required />
+                    </Field>
+                    <Field label="Relationship to the policyholder">
+                      <input value={form.relationship || ""} onChange={set("relationship")} required />
+                    </Field>
+                    <Field label="Party record (optional)" hint="Links the beneficiary to their customer record">
+                      <select value={form.partyRef || ""} onChange={set("partyRef")}>
+                        <option value="">Not linked</option>
+                        {(customers.data || []).map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} · {c.id}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Primary beneficiary">
+                      <label>
+                        <input type="checkbox" checked={Boolean(form.primary)} onChange={(e) => setForm({ ...form, primary: e.target.checked })} /> Primary
+                      </label>
+                    </Field>
+                  </>
+                )}
                 {(form.type === "ADD_LIFE" || form.type === "REPLACE_LIFE") && (
                   <>
                     {form.type === "REPLACE_LIFE" && (
@@ -874,6 +987,34 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                     <Field label="Date of birth evidence" hint="e.g. Birth certificate number or Omang">
                       <input value={form.dobEvidence || ""} maxLength={150} onChange={set("dobEvidence")} />
                     </Field>
+                    {form.type === "ADD_LIFE" && form.relationship === "Child" &&
+                      (v.eligibilityRules || []).some((r) => r.ruleType === "STILLBIRTH") && (
+                        <>
+                          <Field label="Stillbirth" hint="Only under the product's approved stillbirth rule">
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(form.stillbirth)}
+                                onChange={(e) => {
+                                  setPreview(null);
+                                  setForm({ ...form, stillbirth: e.target.checked });
+                                }}
+                              />{" "}
+                              Stillborn child (date of birth is the date of the stillbirth)
+                            </label>
+                          </Field>
+                          {form.stillbirth && (
+                            <>
+                              <Field label="Weeks of pregnancy">
+                                <input type="number" min="12" max="42" value={form.gestationWeeks || ""} onChange={set("gestationWeeks")} required />
+                              </Field>
+                              <Field label="Evidence seen" hint="e.g. Stillbirth certificate number">
+                                <input value={form.evidence || ""} onChange={set("evidence")} required />
+                              </Field>
+                            </>
+                          )}
+                        </>
+                      )}
                   </>
                 )}
                 <Field label="Effective date">
@@ -1285,7 +1426,7 @@ function Reviews({ session, notify, profile, onChange }) {
       () =>
         request(session, "/servicing/life-reviews/" + closing.id + "/close", {
           method: "POST",
-          body: { outcome: closing.outcome, note: closing.note },
+          body: { outcome: closing.outcome, note: closing.note, basis: closing.basis, evidence: closing.evidence },
         }),
       "Review closed",
     );
@@ -1317,7 +1458,7 @@ function Reviews({ session, notify, profile, onChange }) {
           columns={[
             { key: "policyRef", label: "Policy" },
             { key: "lifeName", label: "Life" },
-            { key: "reviewType", label: "Review", render: (r) => (r.reviewType === "CHILD_AGE_LIMIT" ? "Child age limit" : "Cover cessation age") },
+            { key: "reviewType", label: "Review", render: (r) => REVIEW_TYPE[r.reviewType] || r.reviewType },
             { key: "dueDate", label: "Due" },
             { key: "note", label: "Note" },
             {
@@ -1331,7 +1472,12 @@ function Reviews({ session, notify, profile, onChange }) {
               render: (r) =>
                 r.status === "OPEN" &&
                 can(profile, "MANAGE_SERVICING") && (
-                  <Button variant="secondary" onClick={() => setClosing({ id: r.id, lifeName: r.lifeName, outcome: "CONTINUE", note: "" })}>
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      setClosing({ id: r.id, lifeName: r.lifeName, reviewType: r.reviewType, outcome: "CONTINUE", basis: "STUDENT", evidence: "", note: "" })
+                    }
+                  >
                     Close
                   </Button>
                 ),
@@ -1348,6 +1494,19 @@ function Reviews({ session, notify, profile, onChange }) {
                 <option value="CEASE">Cover ceases</option>
               </select>
             </Field>
+            {closing.outcome === "CONTINUE" && ["CHILD_AGE_LIMIT", "ELIGIBILITY_REVIEW"].includes(closing.reviewType) && (
+              <>
+                <Field label="Basis" hint="Only a basis the product has an approved rule for">
+                  <select value={closing.basis} onChange={(e) => setClosing({ ...closing, basis: e.target.value })}>
+                    <option value="STUDENT">Full-time student</option>
+                    <option value="DISABILITY">Permanent disability</option>
+                  </select>
+                </Field>
+                <Field label="Evidence seen" full>
+                  <input value={closing.evidence} onChange={(e) => setClosing({ ...closing, evidence: e.target.value })} required />
+                </Field>
+              </>
+            )}
             <Field label="Note" full>
               <textarea value={closing.note} onChange={(e) => setClosing({ ...closing, note: e.target.value })} rows={3} required />
             </Field>
@@ -1463,6 +1622,7 @@ function Rules({ session, notify, profile }) {
         />
       </Panel>
       <Plans session={session} notify={notify} profile={profile} products={products.data || []} />
+      <EligibilityAndRiders session={session} notify={notify} profile={profile} products={products.data || []} />
       <Panel
         title="Servicing rules"
         subtitle="Each product's servicing rules: whether a late premium restores cover by itself, backdating, review and cessation ages, how a re-added life's waiting period is treated, when removing a life needs approval, the period without cover before lapse and the cooling-off period. Seeded values are demo defaults pending the insurer's approved rules."
