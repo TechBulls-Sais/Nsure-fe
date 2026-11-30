@@ -34,6 +34,7 @@ import {
 import { PaymentResult, PolicyPayment, useDeclarationLock, useDeclaredPolicies } from "./Checkout";
 import { CustomerCases, CustomerChoices } from "./ServiceDesk";
 import { ThemeSwitch } from "./ui/workspace";
+import AssistantChat from "./AssistantChat";
 
 // Beneficiaries can be changed while the purchase is pending and while the policy is in force (with or without cover).
 const BENEFICIARY_STATES = ["Pending Payment", ...IN_FORCE_STATES];
@@ -1505,6 +1506,7 @@ export default function CustomerPortal({
         <span>Nsure · Insurance, connected.</span>
         <span>Made for life. Built around you.</span>
       </footer>
+      <AssistantChat session={session} />
     </div>
   );
 }

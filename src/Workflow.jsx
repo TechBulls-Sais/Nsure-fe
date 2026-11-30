@@ -785,6 +785,7 @@ export function ReasonAction({ label, icon = X, placeholder, onConfirm, busy, va
         className="textarea"
         rows={2}
         maxLength={500}
+        aria-label="Reason"
         autoFocus
         placeholder={placeholder || "Reason (the customer is told why)"}
         value={reason}
@@ -1133,6 +1134,7 @@ function ReturnForm({ receipt, busy, onCancel, onConfirm }) {
         className="textarea"
         rows={2}
         maxLength={500}
+        aria-label="Reason for the payment return"
         placeholder="Reason, e.g. Debit returned: insufficient funds (bank ref 4471)"
         value={reason}
         onChange={(e) => setReason(e.target.value)}
@@ -1807,6 +1809,7 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
               className="textarea"
               rows={2}
               maxLength={500}
+              aria-label="Closing note"
               placeholder="Note (needed when a reinsurance recovery stays open on its own)"
               value={closing.note}
               onChange={(e) => setClosing({ ...closing, note: e.target.value })}
@@ -2633,6 +2636,7 @@ function EvidenceNote({ documentType, busy, onCancel, onConfirm }) {
         className="textarea"
         rows={2}
         maxLength={300}
+        aria-label="Evidence note"
         autoFocus
         placeholder={"What was received and checked for " + documentType}
         value={note}

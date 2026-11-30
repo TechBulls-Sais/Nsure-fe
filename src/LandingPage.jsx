@@ -263,6 +263,7 @@ export default function LandingPage({ section = "home" }) {
     <div
       className="lp"
       ref={root}
+      role="document"
       onClick={(event) => {
         const anchor = event.target.closest("a");
         const href = anchor?.getAttribute("href");

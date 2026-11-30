@@ -1,0 +1,41 @@
+{
+  "standard": "WCAG 2.1 AA",
+  "method": "Automated source audit of the React screens",
+  "auditedOn": "2026-11-30",
+  "files": 48,
+  "findings": 0,
+  "newBeyondBaseline": 0,
+  "result": "PASS",
+  "criteria": [
+    {
+      "id": "1.1.1",
+      "name": "Non-text content",
+      "findings": 0,
+      "result": "Pass"
+    },
+    {
+      "id": "2.1.1",
+      "name": "Keyboard",
+      "findings": 0,
+      "result": "Pass"
+    },
+    {
+      "id": "2.4.3",
+      "name": "Focus order",
+      "findings": 0,
+      "result": "Pass"
+    },
+    {
+      "id": "4.1.2",
+      "name": "Name, role, value",
+      "findings": 0,
+      "result": "Pass"
+    },
+    {
+      "id": "4.1.2",
+      "name": "Name, role, value",
+      "findings": 0,
+      "result": "Pass"
+    }
+  ]
+}

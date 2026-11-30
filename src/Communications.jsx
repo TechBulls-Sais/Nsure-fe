@@ -283,7 +283,7 @@ function Messages({ session, notify, profile, onChange }) {
               render: (m) =>
                 m.status === "FAILED" &&
                 manage && (
-                  <div className="ws-row-actions" onClick={(e) => e.stopPropagation()}>
+                  <div className="ws-row-actions" role="presentation" onClick={(e) => e.stopPropagation()}>
                     {!m.owner && (
                       <Button variant="secondary" busy={action.busy} onClick={() => own(m, false)}>
                         Take
@@ -701,7 +701,7 @@ function Templates({ session, notify, profile }) {
               key: "act",
               label: "",
               render: (t) => (
-                <div className="ws-row-actions" onClick={(e) => e.stopPropagation()}>
+                <div className="ws-row-actions" role="presentation" onClick={(e) => e.stopPropagation()}>
                   {t.status === "DRAFT" && canApprove && t.createdBy !== profile?.username && (
                     <Button icon={CheckCheck} busy={action.busy} onClick={() => approve(t)}>
                       Approve
@@ -1009,7 +1009,7 @@ function Preferences({ session, notify, profile, onChange }) {
         subtitle="Email and SMS are on by default at the address and mobile verified at onboarding (demo default); WhatsApp needs an explicit opt-in."
       >
         <form className="com-lookup" onSubmit={find}>
-          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Customer reference, e.g. CUS-1006" />
+          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Customer reference, e.g. CUS-1006" aria-label="Customer reference" />
           <Button type="submit" variant="secondary" icon={Search} busy={lookup.busy}>
             Look up
           </Button>

@@ -34,6 +34,7 @@ export const PAGE_ACCESS = {
   integration: ["READ_INTEGRATION"],
   // NS-SH11-006 / NS-MIG-001: compliance cases and data migration.
   compliance: ["MANAGE_PRIVACY_REQUEST", "DECIDE_PRIVACY_REQUEST", "MANAGE_FRAUD_REFERRAL"],
+  "controls-extensions": ["READ_UNDERWRITING", "READ_SERVICING", "READ_PRODUCT", "READ_DISTRIBUTION", "READ_FINANCE", "READ_INTEGRATION", "MANAGE_CONFIG", "READ_REPORT"],
   migration: ["MIGRATE_DATA"],
   "data-assistants": [],
   access: [

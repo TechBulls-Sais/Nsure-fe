@@ -404,7 +404,7 @@ function Rules({ session, notify, profile }) {
     });
   };
   const accountSelect = (field) => (
-    <select value={edit[field]} onChange={(e) => setEdit({ ...edit, [field]: e.target.value })}>
+    <select aria-label={field} value={edit[field]} onChange={(e) => setEdit({ ...edit, [field]: e.target.value })}>
       {(accounts.data || []).map((a) => (
         <option key={a.code} value={a.code}>
           {a.code} · {a.name}
@@ -462,7 +462,7 @@ function Rules({ session, notify, profile }) {
                   me ? (
                   <small className="ws-hint">Needs another approver</small>
                 ) : (
-                  <span className="ws-row-actions" onClick={(e) => e.stopPropagation()}>
+                  <span className="ws-row-actions" role="presentation" onClick={(e) => e.stopPropagation()}>
                     <Button variant="secondary" busy={action.busy} onClick={() => approve(r)}>
                       Approve
                     </Button>

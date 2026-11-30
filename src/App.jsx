@@ -149,6 +149,7 @@ import Communications from "./Communications";
 import ServiceDesk from "./ServiceDesk";
 import IntegrationMonitor from "./IntegrationMonitor";
 import Compliance from "./Compliance";
+import ControlsExtensions from "./ControlsExtensions";
 import Migration from "./Migration";
 import ManagementReports from "./ManagementReports";
 import { can, DataTable, Tabs, ThemeSwitch, when } from "./ui/workspace";
@@ -260,6 +261,7 @@ const navGroups = [
       ["access", "Access", "ShieldCheck"],
       ["controls", "Controls", "SlidersHorizontal"],
       ["compliance", "Compliance", "ShieldCheck"],
+      ["controls-extensions", "Controls & extensions", "Layers"],
       ["migration", "Migration", "Table2"],
     ],
   },
@@ -2077,7 +2079,7 @@ export default function App() {
   return (
     <div className={"app-shell " + (compact ? "compact" : "")}>
       {mobileOpen && (
-        <div className="sidebar-overlay" onClick={() => setMobileOpen(false)} />
+        <div className="sidebar-overlay" role="button" aria-label="Close the menu" tabIndex={0} onClick={() => setMobileOpen(false)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setMobileOpen(false); }} />
       )}
       <aside className={"sidebar " + (mobileOpen ? "open" : "")}>
         <a
@@ -2391,6 +2393,8 @@ export default function App() {
             <Communications session={session} notify={notify} profile={profile} />
           ) : view === "integration" ? (
             <IntegrationMonitor session={session} notify={notify} profile={profile} />
+          ) : view === "controls-extensions" ? (
+            <ControlsExtensions session={session} notify={notify} profile={profile} />
           ) : view === "compliance" ? (
             <Compliance session={session} notify={notify} profile={profile} />
           ) : view === "migration" ? (

@@ -32,6 +32,12 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Unit tests (NS-QA-001)
+        run: npm test
+
+      - name: Accessibility audit (NS-NFR-005)
+        run: npm run test:a11y
+
       - name: Build
         run: npm run build
 
@@ -49,9 +55,9 @@ jobs:
           retention-days: 7
 
   deploy:
-    name: Deploy to server
+    name: Deploy this service
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment:
       name: production

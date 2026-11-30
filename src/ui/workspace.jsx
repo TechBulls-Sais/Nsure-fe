@@ -461,10 +461,13 @@ export function DataTable({
   );
 }
 
-export function Field({ label, children, full = false, hint }) {
+export function Field({ label, children, full = false, hint, required = false }) {
   return (
     <label className={"form-label " + (full ? "full" : "")}>
-      <span>{label}</span>
+      <span>
+        {label}
+        {required ? <span aria-hidden="true"> *</span> : null}
+      </span>
       {children}
       {hint && <small className="ws-hint">{hint}</small>}
     </label>

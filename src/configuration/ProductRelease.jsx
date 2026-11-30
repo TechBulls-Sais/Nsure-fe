@@ -327,6 +327,7 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
                 className="textarea"
                 rows={2}
                 maxLength={500}
+                aria-label="Reason"
                 value={reason.text}
                 onChange={(e) => setReason({ ...reason, text: e.target.value })}
                 placeholder={reason.verb === "withdraw" ? "Why it comes off sale (issued policies keep their terms)" : "What must change before approval"}
@@ -384,6 +385,7 @@ export function ImportPackageButton({ session, notify, onImported }) {
         ref={input}
         type="file"
         accept="application/json,.json"
+        aria-label="Choose a release file"
         hidden
         onChange={async (e) => {
           const file = e.target.files?.[0];

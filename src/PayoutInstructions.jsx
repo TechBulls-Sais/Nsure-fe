@@ -164,6 +164,7 @@ function InstructionCard({ session, instruction: i, profile, notify, onChanged }
             className="textarea"
             rows={2}
             maxLength={300}
+            aria-label="How the notice was resolved"
             value={resolving}
             onChange={(e) => setResolving(e.target.value)}
             placeholder="How it was resolved, e.g. bank confirmed the notice was sent in error"

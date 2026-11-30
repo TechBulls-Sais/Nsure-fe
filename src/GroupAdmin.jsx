@@ -343,8 +343,60 @@ export default function GroupAdmin({ session, notify, profile }) {
           ]}
         />
       </Panel>
+      <MemberArrearsPanel session={session} notify={notify} profile={profile} />
       <BillingExceptionsPanel session={session} notify={notify} profile={profile} />
     </div>
+  );
+}
+
+/** A member's own unpaid premium. Cover stays during grace, a dispute, or unallocated sponsor money, and the person who issued the invoice cannot suspend them. */
+function MemberArrearsPanel({ session, notify, profile }) {
+  const rows = useResource(session, "/group/member-arrears", []);
+  const action = useAction(notify);
+  const suspend = async (row) => {
+    const reason = window.prompt(`Reason for suspending ${row.memberName || row.memberKey}`, "Unpaid member premium after grace");
+    if (!reason) return;
+    const r = await action.run(() =>
+      request(session, `/group/members/${row.memberId}/suspend-for-arrears`, { method: "POST", body: { reason } }),
+    );
+    if (r) {
+      notify?.(`${row.memberName || row.memberKey} is suspended`, "success");
+      rows.reload();
+    }
+  };
+  return (
+    <Panel
+      title="Member arrears"
+      subtitle="A member's own unpaid premium after the billing period. Suspension waits until grace has ended, the line is not disputed, and sponsor money is allocated. Someone other than the person who issued the invoice suspends the cover."
+    >
+      <ErrorNote error={rows.error} />
+      <DataTable
+        rows={rows.data}
+        loading={rows.loading}
+        rowKey={(r) => `${r.memberId}-${r.invoiceRef}`}
+        empty="No member has unpaid premium after the billing period"
+        searchPlaceholder="Search member, invoice…"
+        columns={[
+          { key: "memberName", label: "Member", render: (r) => r.memberName || r.memberKey },
+          { key: "memberKey", label: "Key", render: (r) => <span className="ws-mono">{r.memberKey}</span> },
+          { key: "invoiceRef", label: "Invoice", render: (r) => <span className="ws-mono">{r.invoiceRef}</span> },
+          { key: "schemeRef", label: "Scheme", render: (r) => r.schemeRef },
+          { key: "owed", label: "Owed", align: "right", render: (r) => <strong className="ga-bad">{pula(r.owed)}</strong> },
+          { key: "periodEnd", label: "Period ended", render: (r) => day(r.periodEnd) },
+          ...(can(profile, "BILL_SCHEME")
+            ? [{
+                key: "suspend",
+                label: "",
+                render: (r) => (
+                  <Button variant="secondary" busy={action.busy} onClick={() => suspend(r)}>
+                    Suspend cover
+                  </Button>
+                ),
+              }]
+            : []),
+        ]}
+      />
+    </Panel>
   );
 }
 
