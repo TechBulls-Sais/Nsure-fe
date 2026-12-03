@@ -495,3 +495,49 @@
 .rt-tester-result small {
   word-break: break-all;
 }
+
+/* D02 rating basis: one card per product with its approved factors. */
+.rt-basis-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  padding: 0 4px 12px;
+}
+.rt-basis-card {
+  border: 1px solid var(--line, #e3e6ec);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 6px;
+}
+.rt-basis-card header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.rt-basis-card p {
+  margin: 0;
+}
+.rt-basis-card dl,
+.rt-occupations dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+.rt-basis-card dt,
+.rt-occupations dt {
+  font-weight: 600;
+}
+.rt-basis-card dd,
+.rt-occupations dd {
+  margin: 0;
+}
+.rt-occupations {
+  padding: 0 4px 12px;
+}
+.rt-occupations summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}

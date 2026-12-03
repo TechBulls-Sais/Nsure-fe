@@ -283,8 +283,100 @@ export default function RateTables({ session, notify, profile }) {
           )}
         </div>
       </section>
+      <RatingBasisPanel session={session} />
       <CalculationTester session={session} />
     </>
+  );
+}
+
+// D02: the insurer's approved rating basis per product — the age basis its bands are read on and the multipliers for
+// gender, tobacco use and occupation class — and the occupation list that gives the class. Read-only here.
+const FACTOR_NAMES = { GENDER: "Gender", SMOKER: "Tobacco use", OCCUPATION_CLASS: "Occupation class" };
+const AGE_BASIS_WORDS = {
+  LAST_BIRTHDAY: "Age last birthday",
+  NEAREST_BIRTHDAY: "Age nearest birthday",
+  NEXT_BIRTHDAY: "Age next birthday",
+};
+
+function RatingBasisPanel({ session }) {
+  const [bases, setBases] = useState(null);
+  const [occupations, setOccupations] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    request(session, "/rating/bases")
+      .then(({ data }) => setBases(data || []))
+      .catch((e) => setError(e.message));
+    request(session, "/rating/occupations")
+      .then(({ data }) => setOccupations(data || []))
+      .catch(() => setOccupations([]));
+  }, [session]);
+  const live = (bases || []).filter((b) => b.inForce);
+  const classes = [1, 2, 3, 4].map((c) => ({ c, names: occupations.filter((o) => o.occupationClass === c) }));
+  return (
+    <section className="panel">
+      <div className="panel-header">
+        <div>
+          <h2>Rating basis</h2>
+          <p className="subtitle">
+            The approved factors each product applies on top of its age-band rate. Bands are the standard life; the main
+            insured's multipliers are applied to the band rate and the result is rounded to the thebe.
+          </p>
+        </div>
+      </div>
+      {error && (
+        <p className="rt-error" role="alert">
+          {error}
+        </p>
+      )}
+      {bases && !live.length && <p className="rt-empty">No rating basis is approved: plans are priced by age last birthday only.</p>}
+      <div className="rt-basis-grid">
+        {live.map((b) => {
+          const groups = Object.keys(FACTOR_NAMES)
+            .map((f) => ({ f, rows: (b.factors || []).filter((x) => x.factor === f) }))
+            .filter((g) => g.rows.length);
+          return (
+            <article className="rt-basis-card" key={b.product + b.versionLabel}>
+              <header>
+                <strong>{b.product}</strong>
+                <span className="rt-status live">{b.versionLabel}</span>
+              </header>
+              <p className="muted">
+                {AGE_BASIS_WORDS[b.ageBasis] || b.ageBasis} · from {day(b.effectiveFrom)}
+                {b.approvedBy ? " · approved by " + b.approvedBy : ""}
+              </p>
+              {groups.length ? (
+                <dl>
+                  {groups.map((g) => (
+                    <React.Fragment key={g.f}>
+                      <dt>{FACTOR_NAMES[g.f]}</dt>
+                      <dd>{g.rows.map((x) => x.label + " ×" + Number(x.multiplier).toFixed(2)).join(" · ")}</dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+              ) : (
+                <p className="muted">Age only: no gender, tobacco or occupation factor.</p>
+              )}
+              {b.note && <small className="muted">{b.note}</small>}
+            </article>
+          );
+        })}
+      </div>
+      {occupations.length > 0 && (
+        <details className="rt-occupations">
+          <summary>Occupation list ({occupations.length} occupations)</summary>
+          <dl>
+            {classes
+              .filter((x) => x.names.length)
+              .map((x) => (
+                <React.Fragment key={x.c}>
+                  <dt>Class {x.c}</dt>
+                  <dd>{x.names.map((o) => o.occupation).join(", ")}</dd>
+                </React.Fragment>
+              ))}
+          </dl>
+        </details>
+      )}
+    </section>
   );
 }
 
@@ -1514,7 +1606,17 @@ function ScaleDialog({ session, reference, lifeTypes, base, onClose, onScaled })
  */
 function CalculationTester({ session }) {
   const [products, setProducts] = useState([]);
-  const [form, setForm] = useState({ product: "", tier: "", dateOfBirth: "1985-06-15", effectiveDate: "", rateTableVersion: "" });
+  const [form, setForm] = useState({
+    product: "",
+    tier: "",
+    dateOfBirth: "1985-06-15",
+    gender: "",
+    tobaccoUser: "",
+    occupation: "",
+    effectiveDate: "",
+    rateTableVersion: "",
+  });
+  const [occupations, setOccupations] = useState([]);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1526,6 +1628,9 @@ function CalculationTester({ session }) {
         if (first) setForm((f) => ({ ...f, product: first.name, tier: (first.tiers || [])[0]?.name || "" }));
       })
       .catch(() => setProducts([]));
+    request(session, "/rating/occupations")
+      .then(({ data }) => setOccupations(data || []))
+      .catch(() => setOccupations([]));
   }, [session]);
   const tiers = (products.find((p) => p.name === form.product)?.tiers || []).map((t) => t.name);
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -1535,6 +1640,7 @@ function CalculationTester({ session }) {
     setError("");
     try {
       const body = Object.fromEntries(Object.entries(form).filter(([, v]) => String(v).trim()));
+      if (body.tobaccoUser) body.tobaccoUser = body.tobaccoUser === "true";
       setResult((await request(session, "/portfolio/calculation-test", { method: "POST", body })).data);
     } catch (err) {
       setResult(null);
@@ -1583,6 +1689,30 @@ function CalculationTester({ session }) {
         <Field label="Main insured's date of birth">
           <input className="input" type="date" value={form.dateOfBirth} onChange={set("dateOfBirth")} required />
         </Field>
+        <Field label="Gender" hint="Needed where the product rates it">
+          <select className="select" value={form.gender} onChange={set("gender")}>
+            <option value="">Not stated</option>
+            <option value="MALE">Male</option>
+            <option value="FEMALE">Female</option>
+          </select>
+        </Field>
+        <Field label="Tobacco or nicotine use">
+          <select className="select" value={form.tobaccoUser} onChange={set("tobaccoUser")}>
+            <option value="">Not stated</option>
+            <option value="false">No</option>
+            <option value="true">Yes</option>
+          </select>
+        </Field>
+        <Field label="Occupation">
+          <select className="select" value={form.occupation} onChange={set("occupation")}>
+            <option value="">Not stated</option>
+            {occupations.map((o) => (
+              <option key={o.occupation} value={o.occupation}>
+                {o.occupation} (class {o.occupationClass})
+              </option>
+            ))}
+          </select>
+        </Field>
         <Field label="Priced on" hint="Empty: today">
           <input className="input" type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
         </Field>
@@ -1607,6 +1737,11 @@ function CalculationTester({ session }) {
             {r.effectiveDate} {r.rated ? "from rate table " + r.rateTableVersion : "at the plan's flat premium"}; product
             version {r.productVersion ?? "—"}, age basis {r.ageBasis}.
           </p>
+          {r.rating && (
+            <p>
+              Rating factors ({r.ratingBasis}): {r.rating}
+            </p>
+          )}
           {r.lives?.length > 0 && (
             <ul>
               {r.lives.map((l, i) => (

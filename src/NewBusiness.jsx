@@ -59,12 +59,116 @@ const MAX_COMPARE = 4;
  * Quote comparison (IL01 workspace): price up to four plans side by side for one customer on the server, save the
  * chosen one as a stored quote, and start a draft application from it.
  */
+const AGE_WORDS = {
+  AGE_LAST_BIRTHDAY: "age last birthday",
+  AGE_NEAREST_BIRTHDAY: "age nearest birthday",
+  AGE_NEXT_BIRTHDAY: "age next birthday",
+};
+const ageWords = (basis) => AGE_WORDS[basis] || "age";
+
+/**
+ * D02: the customer's rating details (gender, tobacco use, occupation) that factor-rated plans are priced on. A plan
+ * whose rating basis needs a detail that is not recorded is refused with what to record, never priced on a guess.
+ */
+function RatingDetails({ session, customerRef, editable, notify, onSaved }) {
+  const [form, setForm] = useState({ gender: "", tobaccoUser: "", occupation: "" });
+  const [occupations, setOccupations] = useState([]);
+  const [recorded, setRecorded] = useState(null);
+  const action = useAction(notify);
+  useEffect(() => {
+    request(session, "/rating/occupations")
+      .then((r) => setOccupations(r.data || []))
+      .catch(() => setOccupations([]));
+  }, [session]);
+  useEffect(() => {
+    let live = true;
+    request(session, "/rating/profiles/" + encodeURIComponent(customerRef))
+      .then((r) => {
+        if (!live) return;
+        const p = r.data || {};
+        setRecorded(p);
+        setForm({
+          gender: p.gender || "",
+          tobaccoUser: p.tobaccoUser === null || p.tobaccoUser === undefined ? "" : String(p.tobaccoUser),
+          occupation: p.occupation || "",
+        });
+      })
+      .catch(() => live && setRecorded(null));
+    return () => {
+      live = false;
+    };
+  }, [session, customerRef]);
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const save = async () => {
+    const done = await action.run(
+      () =>
+        request(session, "/rating/profiles/" + encodeURIComponent(customerRef), {
+          method: "PUT",
+          body: {
+            gender: form.gender || null,
+            tobaccoUser: form.tobaccoUser === "" ? null : form.tobaccoUser === "true",
+            occupation: form.occupation || null,
+          },
+        }),
+      "Rating details saved; the plans are priced again on them.",
+    );
+    if (done) {
+      setRecorded(done.data);
+      onSaved?.();
+    }
+  };
+  return (
+    <div className="nb-rating">
+      <div className="nb-compare-controls">
+        <label>
+          <span>Gender</span>
+          <select value={form.gender} onChange={set("gender")} disabled={!editable}>
+            <option value="">Not recorded</option>
+            <option value="MALE">Male</option>
+            <option value="FEMALE">Female</option>
+          </select>
+        </label>
+        <label>
+          <span>Tobacco or nicotine use</span>
+          <select value={form.tobaccoUser} onChange={set("tobaccoUser")} disabled={!editable}>
+            <option value="">Not recorded</option>
+            <option value="false">No</option>
+            <option value="true">Yes</option>
+          </select>
+        </label>
+        <label>
+          <span>Occupation</span>
+          <select value={form.occupation} onChange={set("occupation")} disabled={!editable}>
+            <option value="">Not recorded</option>
+            {occupations.map((o) => (
+              <option key={o.occupation} value={o.occupation}>
+                {o.occupation} (class {o.occupationClass})
+              </option>
+            ))}
+          </select>
+        </label>
+        {editable && (
+          <Button icon={Save} variant="secondary" disabled={action.busy} onClick={save}>
+            Save rating details
+          </Button>
+        )}
+      </div>
+      <p className="ws-hint">
+        Term Life, Whole of Life and Individual Credit are priced on these details as well as age.
+        {recorded?.updatedBy ? " Last recorded by " + recorded.updatedBy + " on " + when(recorded.updatedAt) + "." : ""}
+      </p>
+    </div>
+  );
+}
+
 export function QuoteComparison({ session, customers = [], products = [], notify, profile, onDraftCreated }) {
   const [customerRef, setCustomerRef] = useState(customers[0]?.id || "");
   const [picks, setPicks] = useState([]);
   const [product, setProduct] = useState(products[0]?.name || "");
   const [tier, setTier] = useState("");
   const [prices, setPrices] = useState({});
+  // Bumped when the customer's rating details are saved, so every pick is priced again on them.
+  const [ratingStamp, setRatingStamp] = useState(0);
   const action = useAction(notify);
   const saved = useResource(
     session,
@@ -91,7 +195,7 @@ export function QuoteComparison({ session, customers = [], products = [], notify
     return () => {
       live = false;
     };
-  }, [session, customerRef, picks]);
+  }, [session, customerRef, picks, ratingStamp]);
   const add = () => {
     if (!product || !tier || picks.length >= MAX_COMPARE) return;
     if (picks.some((p) => p.product === product && p.tier === tier)) return;
@@ -162,6 +266,15 @@ export function QuoteComparison({ session, customers = [], products = [], notify
             Add to comparison
           </Button>
         </div>
+        {customerRef && (
+          <RatingDetails
+            session={session}
+            customerRef={customerRef}
+            editable={mayQuote}
+            notify={notify}
+            onSaved={() => setRatingStamp((n) => n + 1)}
+          />
+        )}
         <ErrorNote error={action.error} />
         {picks.length === 0 ? (
           <p className="ws-hint">Add plans to compare their cover, benefits and price for {customer?.name || "the customer"}.</p>
@@ -199,7 +312,17 @@ export function QuoteComparison({ session, customers = [], products = [], notify
                       )}
                     </dd>
                     <dt>Pricing</dt>
-                    <dd>{price?.quote?.rated ? "Rated by age (" + price.quote.rateTableVersion + ")" : "Flat plan premium"}</dd>
+                    <dd>
+                      {price?.quote?.rated
+                        ? "Rated by " + ageWords(price.quote.ageBasis) + " (" + price.quote.rateTableVersion + ")"
+                        : "Flat plan premium"}
+                    </dd>
+                    {price?.quote?.rating && (
+                      <>
+                        <dt>Rating factors</dt>
+                        <dd>{price.quote.rating}</dd>
+                      </>
+                    )}
                     <dt>Benefits</dt>
                     <dd>{t.benefits || "As described in the product terms"}</dd>
                   </dl>

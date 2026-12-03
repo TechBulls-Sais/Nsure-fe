@@ -54,3 +54,13 @@
   margin: 0;
   font-weight: 600;
 }
+
+/* D02: the customer's rating details above the comparison. */
+.nb-rating {
+  border-top: 1px solid var(--line, #e3e6ec);
+  padding-top: 12px;
+  margin-bottom: 16px;
+}
+.nb-rating .nb-compare-controls {
+  margin-bottom: 6px;
+}
