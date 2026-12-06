@@ -66,6 +66,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { todayIso } from "./data";
 const Icons = {
   Cable,
   Handshake,
@@ -125,7 +126,7 @@ const Icons = {
   Wallet,
   X,
 };
-import { money, initials, CURRENCY } from "./data";
+import { money, initials, CURRENCY, formatWhen } from "./data";
 import ProductConfig from "./ProductConfig";
 import RateTables from "./RateTables";
 import { closeSession, fetchFile, openSession, request, setUnauthorizedHandler, uploadFile, verifySignInCode } from "./api";
@@ -156,6 +157,7 @@ import { can, DataTable, Tabs, ThemeSwitch, when } from "./ui/workspace";
 import PaymentTransactions from "./PaymentTransactions";
 import { EvidenceQueue, QuoteComparison } from "./NewBusiness";
 import "./new-business.css";
+import "./fit-tables.css";
 import { CustomFieldInputs, PolicyAttributesPanel, cleanValues, usePolicyForm } from "./configuration/PolicyFields";
 import ConfigReleases from "./ConfigReleases";
 import { PayoutExceptionQueue } from "./PayoutInstructions";
@@ -1684,6 +1686,7 @@ export default function App() {
           />
         )}
         {newBusinessTab === "evidence" && (
+          <div className="fit-tables">
           <EvidenceQueue
             session={session}
             onOpen={(ref) => {
@@ -1691,8 +1694,10 @@ export default function App() {
               if (record) detail("application", record);
             }}
           />
+          </div>
         )}
         {newBusinessTab === "compare" && (
+          <div className="fit-tables">
           <QuoteComparison
             session={session}
             customers={customers.filter((c) => c.kycStatus === "VERIFIED")}
@@ -1701,14 +1706,15 @@ export default function App() {
             profile={profile}
             onDraftCreated={(created) => setApplications((rows) => [created, ...rows])}
           />
+          </div>
         )}
         {kind === "collections" && collectionsTabs.length > 1 && (
           <Tabs tabs={collectionsTabs} value={collectionsTab} onChange={setCollectionsTab} />
         )}
         {newBusinessTab ? null : paymentsTab ? (
-          <PaymentTransactions session={session} notify={notify} />
+          <div className="fit-tables"><PaymentTransactions session={session} notify={notify} /></div>
         ) : ledgerTab ? (
-          <InstalmentLedger session={session} />
+          <div className="fit-tables"><InstalmentLedger session={session} /></div>
         ) : (
           <>
         {kind === "collections" && (
@@ -2312,7 +2318,7 @@ export default function App() {
                   (grant) =>
                     grant.permission +
                     " until " +
-                    new Date(grant.expiresAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) +
+                    formatWhen(grant.expiresAt, { dateStyle: "medium", timeStyle: "short" }) +
                     " (granted by " +
                     grant.grantedBy +
                     ")",
@@ -4001,7 +4007,7 @@ function CustomerFields({ values = {}, self = false }) {
             name="dateOfBirth"
             className="input"
             type="date"
-            max={new Date().toISOString().slice(0, 10)}
+            max={todayIso()}
             required
             defaultValue={values.dateOfBirth}
           />
@@ -4608,7 +4614,7 @@ function Detail({
                       className="input"
                       type="date"
                       value={inceptionDate}
-                      min={new Date().toISOString().slice(0, 10)}
+                      min={todayIso()}
                       onChange={(e) => setInceptionDate(e.target.value)}
                     />
                   </label>

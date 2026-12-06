@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Download, Plus, Send, Sparkles } from "lucide-react";
 import { request } from "./api";
+import "./fit-tables.css";
 import { ReasonAction } from "./Workflow";
 import {
   Badge,
@@ -52,11 +53,14 @@ export default function PlatformServices({ session, notify, profile }) {
         subtitle="Possible duplicate customers and merges, approved policy wording, actuarial and regulatory extracts with the metric dictionary, and the governed assistants."
       />
       <Tabs value={tab} onChange={setTab} tabs={tabs} />
-      {tab === "parties" && <Parties session={session} notify={notify} profile={profile} />}
-      {tab === "wordings" && <Wordings session={session} notify={notify} profile={profile} />}
-      {tab === "extracts" && <Extracts session={session} notify={notify} profile={profile} />}
-      {tab === "assistants" && <Assistants session={session} notify={notify} profile={profile} />}
-      {tab === "scope" && <ScopeCoverage session={session} notify={notify} profile={profile} />}
+      {/* Wide registers here (metric dictionary, monitoring) fit their panels: see fit-tables.css. */}
+      <div className="fit-tables">
+        {tab === "parties" && <Parties session={session} notify={notify} profile={profile} />}
+        {tab === "wordings" && <Wordings session={session} notify={notify} profile={profile} />}
+        {tab === "extracts" && <Extracts session={session} notify={notify} profile={profile} />}
+        {tab === "assistants" && <Assistants session={session} notify={notify} profile={profile} />}
+        {tab === "scope" && <ScopeCoverage session={session} notify={notify} profile={profile} />}
+      </div>
     </>
   );
 }

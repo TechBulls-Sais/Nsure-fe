@@ -10,13 +10,53 @@ const SAMPLES = {
   CLAIM: "legacyId,policyLegacyId,claimType,amount,status,eventDate\nC-1001,P-1001,Death,10000,Closed,2025-06-01",
 };
 
+/**
+ * CSV records (RFC 4180): a quoted field may hold commas, line breaks and doubled quotes ("" for "), so a name such
+ * as "Molefe, Kagiso" stays one field.
+ */
+export function csvRecords(text) {
+  const records = [];
+  let record = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (c === '"') {
+        quoted = false;
+      } else {
+        field += c;
+      }
+    } else if (c === '"' && field.trim() === "") {
+      quoted = true;
+      field = "";
+    } else if (c === ",") {
+      record.push(field);
+      field = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      record.push(field);
+      records.push(record);
+      record = [];
+      field = "";
+    } else {
+      field += c;
+    }
+  }
+  if (field !== "" || record.length) {
+    record.push(field);
+    records.push(record);
+  }
+  return records.filter((r) => r.some((cell) => cell.trim() !== ""));
+}
+
 function parseCsv(text) {
-  const [head, ...lines] = text.trim().split(/\r?\n/);
-  const keys = head.split(",").map((k) => k.trim());
-  return lines.filter((l) => l.trim()).map((l) => {
-    const cells = l.split(",");
-    return Object.fromEntries(keys.map((k, i) => [k, (cells[i] || "").trim()]));
-  });
+  const [head = [], ...lines] = csvRecords(text.trim());
+  const keys = head.map((k) => k.trim());
+  return lines.map((cells) => Object.fromEntries(keys.map((k, i) => [k, (cells[i] || "").trim()])));
 }
 
 export default function Migration({ session, notify, profile }) {
@@ -141,6 +181,13 @@ function ExternalIds({ session, notify }) {
   const [rows, setRows] = useState([]);
   const action = useAction(notify);
   const search = async () => {
+    if (!query.entityRef.trim() && !(query.system.trim() && query.externalId.trim())) {
+      await action.run(async () => {
+        throw new Error("Enter a source system and an external id, or an Nsure reference.");
+      });
+      setRows([]);
+      return;
+    }
     const params = query.entityRef
       ? "entityRef=" + encodeURIComponent(query.entityRef)
       : "system=" + encodeURIComponent(query.system) + "&externalId=" + encodeURIComponent(query.externalId);

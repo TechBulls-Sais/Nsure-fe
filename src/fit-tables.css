@@ -1,0 +1,73 @@
+/*
+ * Pages whose registers have many short columns (Data & assistants, Finance, Distribution, Reinsurance, Underwriting,
+ * Policy servicing, Missing evidence). The workspace
+ * default (every cell at least 7rem, names 13rem, headers on one line) made those tables wider than their panels and
+ * drawers, so the last columns and the row buttons were cut off. Inside .fit-tables cells may be narrower and headers
+ * wrap. The wrapper adds no box of its own, so the page keeps the workspace layout; drawers render inside it.
+ */
+.fit-tables {
+  display: contents;
+}
+.fit-tables .data-table th {
+  white-space: normal;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+  vertical-align: bottom;
+}
+.fit-tables .data-table th,
+.fit-tables .data-table td {
+  padding-inline: 8px;
+}
+.fit-tables .data-table td {
+  min-width: 3.5rem;
+}
+.fit-tables .data-table td:is([data-column="name"], [data-column="product"], [data-column="description"], [data-column="terms"], [data-column="subject"], [data-column="customer"]) {
+  min-width: 6.5rem;
+}
+/* A status badge may take two lines rather than widen its column. */
+.fit-tables .data-table td .badge {
+  white-space: normal;
+}
+.fit-tables .data-table .ws-row-actions {
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+}
+/* Drawers are narrower than a page: their tables give every column a little less room. */
+.fit-tables .nk-drawer .data-table th,
+.fit-tables .nk-drawer .data-table td {
+  padding-inline: 8px;
+}
+.fit-tables .nk-drawer .data-table td,
+.fit-tables .nk-drawer .data-table td:is([data-column="name"], [data-column="product"], [data-column="description"], [data-column="terms"], [data-column="subject"], [data-column="customer"]) {
+  min-width: 3.5rem;
+}
+
+/*
+ * The customer list (Customers → All customers) has its own table. Its headers stayed on one line and long emails
+ * pushed the KYC and EDD columns out of view; headers now wrap and an email breaks at its punctuation.
+ */
+.cd-table th {
+  white-space: normal;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+  vertical-align: bottom;
+}
+.cd-table th,
+.cd-table td {
+  padding-inline: 8px;
+}
+.cd-table td.cd-email {
+  min-width: 10rem;
+  overflow-wrap: anywhere;
+}
+/* The proof-of-identity cell: number, type and the reveal button may take two lines. */
+.cd-table .cd-poi {
+  flex-wrap: wrap;
+  white-space: normal;
+  row-gap: 4px;
+}
+/* A long customer name may take two lines rather than widen the list. */
+.cd-table .cd-name {
+  white-space: normal;
+}

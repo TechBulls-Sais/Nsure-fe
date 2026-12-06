@@ -266,3 +266,21 @@ div.alerts-item {
 /* NS-SH10-003 delegated approval authority list. */
 .access-delegations { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .access-delegations li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* Controls list: the two row actions are icon buttons side by side, so the table fits its panel. */
+.data-table .ctl-row-actions {
+  min-width: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+.ctl-row-actions .btn {
+  padding-inline: 10px;
+}
+/* Long control keys (claim.stp_requires_verified_payout) wrap instead of widening the whole table. */
+.data-table .ctl-name {
+  max-width: 220px;
+  white-space: normal;
+}
+.data-table .ctl-name small {
+  overflow-wrap: anywhere;
+}

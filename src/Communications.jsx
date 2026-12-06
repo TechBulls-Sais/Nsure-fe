@@ -20,6 +20,7 @@ import {
   when,
 } from "./ui/workspace";
 import "./communications.css";
+import "./fit-tables.css";
 
 // SH09B communications: the message log (queued → delivered, suppressed with a reason, failed queue with retry),
 // versioned templates with maker-checker approval, and customer channel preferences / opt-out.
@@ -41,6 +42,8 @@ const EVENT_FIELDS = {
   LoanDisbursed: ["loanRef", "lenderRef", "lenderLoanId", "policyRef", "customerName", "disbursementDate"],
 };
 const COMMON_FIELDS = ["customerRef", "portalLink"];
+// Events are codes for the backend (PolicyIssued); people read them as words (Policy issued).
+const eventName = (e) => (e ? e.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^(.)(.*)$/, (m, a, b) => a + b.toLowerCase()) : "");
 // NS-SH09B-004: accepted by the provider is not delivered; delivery comes only from the provider's report.
 const STATUSES = ["QUEUED", "SUBMITTED", "ACCEPTED", "DELIVERED", "READ", "FAILED", "SUPPRESSED"];
 
@@ -80,7 +83,7 @@ export default function Communications({ session, notify, profile }) {
     }
   };
   return (
-    <>
+    <div className="fit-tables">
       <Heading
         eyebrow="CUSTOMER CORRESPONDENCE"
         title="Communications"
@@ -145,7 +148,7 @@ export default function Communications({ session, notify, profile }) {
       {tab === "preferences" && <Preferences session={session} notify={notify} profile={profile} onChange={changed} />}
       {tab === "inbound" && <Inbound session={session} notify={notify} profile={profile} />}
       {tab === "bulk" && <BulkNotices session={session} notify={notify} profile={profile} onChange={changed} />}
-    </>
+    </div>
   );
 }
 
@@ -230,7 +233,7 @@ function Messages({ session, notify, profile, onChange }) {
           columns={[
             { key: "ref", label: "Message", render: (m) => <span className="ws-mono">{m.ref}</span> },
             { key: "createdAt", label: "Raised", render: (m) => when(m.createdAt) },
-            { key: "eventType", label: "Event", render: (m) => m.eventType + (m.businessRef ? " · " + m.businessRef : "") },
+            { key: "eventType", label: "Event", render: (m) => eventName(m.eventType) + (m.businessRef ? " · " + m.businessRef : "") },
             {
               key: "recipient",
               label: "Recipient",
@@ -307,7 +310,7 @@ function Messages({ session, notify, profile, onChange }) {
         <Drawer
           title={<span className="ws-mono">{open.ref}</span>}
           description={
-            open.eventType +
+            eventName(open.eventType) +
             (open.businessRef ? " · " + open.businessRef : "") +
             " · " +
             (open.recipientName || open.customerRef || "—")
@@ -552,7 +555,7 @@ function Templates({ session, notify, profile }) {
       title: `Approve ${t.code} v${t.version}?`,
       message: (
         <>
-          From now on every new <strong>{t.eventType}</strong> {channelName(t.channel)} message to the{" "}
+          From now on every new <strong>{eventName(t.eventType)}</strong> {channelName(t.channel)} message to the{" "}
           {label(t.audience).toLowerCase()} uses this version, drafted by {t.createdBy}. Earlier versions of {t.code}{" "}
           are retired.
         </>
@@ -593,7 +596,7 @@ function Templates({ session, notify, profile }) {
       title: (approveIt ? "Withdraw " : "Keep ") + `${t.code} v${t.version}?`,
       message: approveIt ? (
         <>
-          No new <strong>{t.eventType}</strong> {channelName(t.channel)} message uses this version from now on, and no
+          No new <strong>{eventName(t.eventType)}</strong> {channelName(t.channel)} message uses this version from now on, and no
           other version replaces it. {t.withdrawalRequestedBy} asked: “{t.withdrawalReason}”.
         </>
       ) : (
@@ -664,7 +667,7 @@ function Templates({ session, notify, profile }) {
           columns={[
             { key: "code", label: "Code", render: (t) => <span className="ws-mono">{t.code}</span> },
             { key: "version", label: "Version", render: (t) => "v" + t.version },
-            { key: "eventType", label: "Event" },
+            { key: "eventType", label: "Event", render: (t) => eventName(t.eventType) },
             {
               key: "channel",
               label: "Channel",
@@ -750,7 +753,7 @@ function Templates({ session, notify, profile }) {
               <span className="ws-mono">{open.code}</span> v{open.version}
             </>
           }
-          description={open.eventType + " · " + channelName(open.channel) + " · " + label(open.audience)}
+          description={eventName(open.eventType) + " · " + channelName(open.channel) + " · " + label(open.audience)}
           onClose={() => setOpen(null)}
         >
           <div className="com-preview">
@@ -881,7 +884,7 @@ function TemplateForm({ session, notify, draft, onCancel, onSaved }) {
         <Field label="Event">
           <select value={form.eventType} onChange={set("eventType")} disabled={form.locked}>
             {Object.keys(EVENT_FIELDS).map((e) => (
-              <option key={e}>{e}</option>
+              <option key={e} value={e}>{eventName(e)}</option>
             ))}
           </select>
         </Field>
@@ -1350,7 +1353,7 @@ function Rules({ session, notify, profile }) {
           </div>
           {(data?.events || []).map((eventType) => (
             <div className="com-matrix-row" role="row" key={eventType}>
-              <span role="cell">{eventType}</span>
+              <span role="cell">{eventName(eventType)}</span>
               {(data?.roles || []).map((role) => {
                 const c = cell(eventType, role);
                 const on = c ? c.enabled : false;
@@ -1361,7 +1364,7 @@ function Rules({ session, notify, profile }) {
                       className={"com-toggle " + (on ? "is-on" : "")}
                       disabled={!manage}
                       title={c?.note || "Not configured: not sent"}
-                      aria-label={`${eventType} to ${label(role)}: ${on ? "sent" : "not sent"}`}
+                      aria-label={`${eventName(eventType)} to ${label(role)}: ${on ? "sent" : "not sent"}`}
                       onClick={() =>
                         setEditing({ kind: "recipient", eventType, recipientRole: role, enabled: !on, note: c?.note, reason: "" })
                       }

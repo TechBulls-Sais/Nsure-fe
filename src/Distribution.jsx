@@ -20,11 +20,13 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import "./fit-tables.css";
+import { todayIso } from "./data";
 
 // SH06 distribution and commissions: appointments, commission rules, policy assignments, the commission ledger
 // (accrued from premium events, clawed back on cancellation) and commission statements.
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIso();
 const inYears = (n) => {
   const d = new Date();
   d.setFullYear(d.getFullYear() + n);
@@ -45,7 +47,7 @@ export default function Distribution({ session, notify, profile }) {
   const awaiting = (statements.data || []).filter((s) => s.status === "ISSUED" || s.status === "APPROVED");
 
   return (
-    <>
+    <div className="fit-tables">
       <Heading
         eyebrow="DISTRIBUTION & COMMISSIONS"
         title="Distribution"
@@ -119,7 +121,7 @@ export default function Distribution({ session, notify, profile }) {
           onChange={intermediaries.reload}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -928,8 +930,7 @@ function Commissions({ session, notify, profile, intermediaries }) {
         emptyDetail="A line accrues when a premium is received on an assigned policy, and is clawed back if the policy is cancelled."
         searchPlaceholder="Search line, policy, intermediary, statement…"
         columns={[
-          { key: "ref", label: "Line" },
-          { key: "createdAt", label: "Date", render: (r) => when(r.createdAt) },
+          { key: "ref", label: "Line · date", sortValue: (r) => r.createdAt, render: (r) => <>{r.ref}<br /><small>{when(r.createdAt)}</small></> },
           { key: "intermediaryName", label: "Intermediary" },
           { key: "policyRef", label: "Policy" },
           { key: "product", label: "Product" },
@@ -940,18 +941,18 @@ function Commissions({ session, notify, profile, intermediaries }) {
               r.kind === "CLAWBACK" ? <Badge tone="red">Clawback of {r.reversesRef}</Badge> : <Badge tone="blue">Accrual</Badge>,
           },
           {
+            // The premium and the rate applied to it share a column so the ledger fits its panel.
             key: "basisAmount",
-            label: "Premium",
+            label: "Premium · rate",
             align: "right",
             sortValue: (r) => Number(r.basisAmount),
-            render: (r) => pula(r.basisAmount),
-          },
-          {
-            key: "ratePercent",
-            label: "Rate",
-            align: "right",
-            sortValue: (r) => Number(r.ratePercent),
-            render: (r) => pct(r.ratePercent),
+            render: (r) => (
+              <>
+                {pula(r.basisAmount)}
+                <br />
+                {pct(r.ratePercent)}
+              </>
+            ),
           },
           {
             key: "amount",

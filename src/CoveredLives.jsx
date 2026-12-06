@@ -3,6 +3,7 @@ import { Plus, X } from "lucide-react";
 import { request } from "./api";
 import { money, CURRENCY } from "./data";
 import "./covered-lives.css";
+import { todayIso } from "./data";
 
 // The customer is always the main insured (the self relationship); these screens add everyone else.
 const SELF = "Main Insured";
@@ -79,7 +80,7 @@ function ageRange(rule) {
  */
 export default function CoveredLives({ tier, mainName, lives, onChange, quote, error, loading }) {
   const rules = addableLives(tier);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const counts = lives.reduce((all, life) => ({ ...all, [life.relationship]: (all[life.relationship] || 0) + 1 }), {});
   const complete = completeLives(lives);
   // Quote lines follow the request: the main insured, then each complete life in order.

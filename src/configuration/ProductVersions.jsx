@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { CheckCircle2, Plus, XCircle } from "lucide-react";
 import { request } from "../api";
 import { Badge, Button, DataTable, ErrorNote, Field, FormGrid, Panel, can, useAction, useResource, when } from "../ui/workspace";
+import { todayIso } from "../data";
 
 // SH02 records and workspace: the approval log of versioned product terms (propose, a second person approves or
 // rejects) and a side-by-side comparison of saved product configuration versions.
@@ -11,7 +12,7 @@ const TERMS_STATUS = {
   PENDING_APPROVAL: ["Awaiting approval", "amber"],
   REJECTED: ["Rejected", undefined],
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIso();
 
 /** Product terms versions for one product: who proposed what, who approved or rejected it, and from when. */
 export function ProductTermsLog({ session, notify, profile, products = [] }) {

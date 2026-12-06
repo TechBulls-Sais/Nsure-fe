@@ -19,6 +19,7 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import "./fit-tables.css";
 import { CURRENCY } from "./data";
 
 // IL02 individual underwriting: every submitted application has a case. The rules accept a case inside every limit;
@@ -83,7 +84,7 @@ export default function Underwriting({ session, notify, profile }) {
   };
 
   return (
-    <>
+    <div className="fit-tables">
       <Heading
         eyebrow="NEW BUSINESS"
         title="Underwriting"
@@ -140,7 +141,7 @@ export default function Underwriting({ session, notify, profile }) {
           }}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -232,8 +233,19 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
   const canDecide = can(profile, "UNDERWRITE_APPLICATION");
   const canAnswer = canDecide || can(profile, "UPDATE_APPLICATION");
   const canScreen = can(profile, "CLEAR_SCREENING");
-  const allowedDecisions = Object.entries(DECISION).filter(
-    ([key]) => !c?.myDecisionTypes || c.myDecisionTypes.includes(key),
+  // NS-IL02-004: an approved, unused override lets this underwriter record that decision even outside their
+  // authority (the API checks the same thing), so the form offers it.
+  const overrides = useResource(
+    session,
+    canDecide ? "/underwriting/overrides?caseRef=" + encodeURIComponent(caseRef) : null,
+    [],
+  );
+  const approvedOverrides = (overrides.data || []).filter((o) => o.status === "APPROVED" && !o.usedAt);
+  const overrideDecisions = new Set(approvedOverrides.map((o) => o.decision));
+  const allowedDecisions = Object.entries(DECISION).filter(([key]) =>
+    c && !c.withinMyAuthority
+      ? overrideDecisions.has(key)
+      : !c?.myDecisionTypes || c.myDecisionTypes.includes(key) || overrideDecisions.has(key),
   );
   const maxLoading = Math.min(
     Number(d?.rules?.maxLoadingPercent ?? 500),
@@ -245,6 +257,7 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
     if (done) {
       detail.setData(done.data);
       setForm(null);
+      overrides.reload();
     }
   };
 
@@ -634,8 +647,8 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
             {canDecide && ["REFERRED", "EVIDENCE_PENDING", "OFFERED"].includes(c.status) && (
               <Button
                 icon={Pencil}
-                disabled={!c.withinMyAuthority}
-                title={c.withinMyAuthority ? undefined : "Above your underwriting authority"}
+                disabled={!c.withinMyAuthority && !overrideDecisions.size}
+                title={c.withinMyAuthority || overrideDecisions.size ? undefined : "Above your underwriting authority"}
                 onClick={() =>
                   setForm({
                     kind: "decision",
@@ -651,7 +664,14 @@ function CaseDrawer({ session, notify, profile, caseRef, onClose }) {
               </Button>
             )}
           </div>
-          {canDecide && !c.withinMyAuthority && open && c.status !== "ACCEPTED" && (
+          {canDecide && approvedOverrides.length > 0 && open && (
+            <p className="ws-hint">
+              {approvedOverrides
+                .map((o) => `Override ${o.ref} (approved by ${o.decidedBy}) lets you ${DECISION[o.decision]?.toLowerCase() || o.decision}.`)
+                .join(" ")}
+            </p>
+          )}
+          {canDecide && !c.withinMyAuthority && !overrideDecisions.size && open && c.status !== "ACCEPTED" && (
             <p className="ws-hint">
               The total cover with this application ({pula(c.aggregateExposure)}) is above your authority of{" "}
               {pula(c.myAuthority)}. A senior underwriter must decide this case.
@@ -941,11 +961,16 @@ function Rules({ session, notify, profile }) {
               key: "refer",
               label: "Refer disclosures",
               render: (r) =>
-                [r.referTobacco && "Tobacco", r.referTreatment && "Treatment", ...(r.referDisclosureCodes || [])]
+                [
+                  r.referTobacco && "Tobacco",
+                  r.referTreatment && "Treatment",
+                  // Disclosure codes (HAZARDOUS_SPORTS) read as words and can wrap in the column.
+                  ...(r.referDisclosureCodes || []).map((code) => code.charAt(0) + code.slice(1).toLowerCase().replace(/_/g, " ")),
+                ]
                   .filter(Boolean)
                   .join(", ") || "None",
             },
-            { key: "referOccupations", label: "Refer occupations", render: (r) => r.referOccupations || "None" },
+            { key: "referOccupations", label: "Refer occupations", render: (r) => (r.referOccupations ? r.referOccupations.split(",").map((o) => o.trim()).filter(Boolean).join(", ") : "None") },
             {
               key: "maxLoadingPercent",
               label: "Loading up to",
@@ -1139,6 +1164,9 @@ function Authorities({ session, notify, profile }) {
             maxSumAssured: form.maxSumAssured,
             maxLoadingPercent: form.maxLoadingPercent,
             decisionTypes: form.decisionTypes,
+            // The API replaces the whole authority, so send these too or they are cleared (NS-IL02-004).
+            products: form.products,
+            maxRiskClass: form.maxRiskClass || undefined,
           },
         }),
       "Authority limit saved",
@@ -1180,6 +1208,14 @@ function Authorities({ session, notify, profile }) {
               label: "Decision types",
               render: (r) => (r.decisionTypes ? r.decisionTypes.map((t) => DECISION[t] || t).join(", ") : "All"),
             },
+            {
+              key: "products",
+              label: "Products · risk class",
+              render: (r) =>
+                (r.products?.length ? r.products.join(", ") : "All products") +
+                " · " +
+                (r.maxRiskClass ? "up to " + r.maxRiskClass.replace("_", " ").toLowerCase() : "any risk class"),
+            },
             { key: "updatedBy", label: "Changed by", render: (r) => (r.updatedBy ? r.updatedBy + " · " + when(r.updatedAt) : "—") },
             {
               key: "act",
@@ -1196,6 +1232,8 @@ function Authorities({ session, notify, profile }) {
                         maxSumAssured: r.maxSumAssured ?? "",
                         maxLoadingPercent: r.maxLoadingPercent ?? "",
                         decisionTypes: r.decisionTypes || Object.keys(DECISION),
+                        products: (r.products || []).join(", "),
+                        maxRiskClass: r.maxRiskClass || "",
                       })
                     }
                   >
@@ -1245,6 +1283,19 @@ function Authorities({ session, notify, profile }) {
                   <span>{label}</span>
                 </label>
               ))}
+            </Field>
+            <Field label="Products" hint="Comma-separated product names. Blank: all products" full>
+              <input value={form.products} onChange={(e) => setForm({ ...form, products: e.target.value })} />
+            </Field>
+            <Field label="Highest risk class" hint="Blank: not limited">
+              <select value={form.maxRiskClass} onChange={(e) => setForm({ ...form, maxRiskClass: e.target.value })}>
+                <option value="">Not limited</option>
+                {["STANDARD", "RATED", "HEAVILY_RATED", "DECLINED"].map((k) => (
+                  <option key={k} value={k}>
+                    {k.replace("_", " ").toLowerCase().replace(/^./, (c) => c.toUpperCase())}
+                  </option>
+                ))}
+              </select>
             </Field>
           </FormGrid>
         </Drawer>

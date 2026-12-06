@@ -22,6 +22,7 @@ import {
 } from "./ui/workspace";
 import { CURRENCY } from "./data";
 import Jobs from "./Jobs";
+import { todayIso } from "./data";
 
 // SH12 integration workspace: outbox events and their per-consumer deliveries, the dead-letter queue with owner and
 // reason, the interface catalogue with live health and the simulated availability switch, the batch monitor, the
@@ -569,7 +570,7 @@ function BatchReceipts({ session, notify, profile }) {
             schemaVersion: form.schemaVersion,
             source: form.source,
             externalBatchId: form.externalBatchId,
-            createdOn: new Date().toISOString().slice(0, 10),
+            createdOn: todayIso(),
             asOf: form.asOf,
             recordCount: Number(form.recordCount),
             currency: CURRENCY,
@@ -601,7 +602,7 @@ function BatchReceipts({ session, notify, profile }) {
           <Button
             icon={Plus}
             onClick={() =>
-              setForm({ schemeRef: "", externalBatchId: "HR-" + Date.now().toString().slice(-6), schemaVersion: "census-1", source: "Employer HR system", asOf: new Date().toISOString().slice(0, 10), csv: CENSUS_HEADER + "\n", recordCount: "", controlTotal: "", checksum: "", correctsRef: "" })
+              setForm({ schemeRef: "", externalBatchId: "HR-" + Date.now().toString().slice(-6), schemaVersion: "census-1", source: "Employer HR system", asOf: todayIso(), csv: CENSUS_HEADER + "\n", recordCount: "", controlTotal: "", checksum: "", correctsRef: "" })
             }
           >
             Receive census batch

@@ -84,6 +84,8 @@ export default function PartnerPortal({ session, notify }) {
         });
       body = { type: kind, batchReference: fields.batchReference, rows };
     }
+    // The select shows Joiner until it is changed: send what it shows.
+    if (kind === "JOINER_LEAVER") body = { ...body, kind: fields.kind || "JOINER" };
     if (kind === "NEW_APPLICATION") {
       body = {
         ...body,

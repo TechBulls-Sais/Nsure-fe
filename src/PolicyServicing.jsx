@@ -19,7 +19,9 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import "./fit-tables.css";
 import { CURRENCY } from "./data";
+import { todayIso } from "./data";
 
 // IL03 policy administration and IL04 family administration: previewed endorsements, dated insured lives,
 // contractual benefits the product defines, reinstatements and reasoned terminations.
@@ -69,7 +71,7 @@ const badge = (map, key) => {
   const [label, tone] = map[key] || [key];
   return <Badge tone={tone}>{label}</Badge>;
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIso();
 const signed = (v) => (Number(v) > 0 ? "+" : "") + pula(v);
 
 export default function PolicyServicing({ session, notify, profile }) {
@@ -80,7 +82,7 @@ export default function PolicyServicing({ session, notify, profile }) {
   const s = summary.data || {};
   const loading = summary.loading && !summary.data;
   return (
-    <>
+    <div className="fit-tables">
       <Heading
         eyebrow="POLICY ADMINISTRATION"
         title="Policy servicing"
@@ -133,7 +135,7 @@ export default function PolicyServicing({ session, notify, profile }) {
           }}
         />
       )}
-    </>
+    </div>
   );
 }
 

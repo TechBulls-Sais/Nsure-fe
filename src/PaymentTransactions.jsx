@@ -42,6 +42,10 @@ const STATUS_LABEL = {
   REVERSED: "Reversed",
 };
 
+// Provider and settlement codes (MANUAL, ORANGE_MONEY, IMMEDIATE) are for the backend; people read words.
+const inWords = (code) =>
+  code ? String(code).replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()) : "—";
+
 const PURPOSE_LABEL = {
   FIRST_PREMIUM: "First premium",
   RENEWAL: "Renewal",
@@ -88,28 +92,45 @@ export default function PaymentTransactions({ session }) {
     },
     { key: "status", label: "Status", render: (tx) => <TransactionStatus status={tx.status} /> },
     { key: "policyRef", label: "Policy" },
-    { key: "method", label: "Method" },
-    { key: "provider", label: "Provider" },
+    {
+      // Method and the provider that carried it, one above the other; the provider in words, not its code.
+      key: "method",
+      label: "Method · provider",
+      render: (tx) => (
+        <>
+          {tx.method || "—"}
+          {tx.provider && (
+            <>
+              <br />
+              <small>{inWords(tx.provider)}</small>
+            </>
+          )}
+        </>
+      ),
+    },
     { key: "amount", label: "Amount", align: "right", render: money, sortValue: (tx) => Number(tx.amount) },
     { key: "purpose", label: "Purpose", render: (tx) => PURPOSE_LABEL[tx.purpose] || tx.purpose || "—" },
     { key: "period", label: "Period", className: "muted" },
     {
       key: "settledVia",
-      label: "Settled via",
-      render: (tx) =>
-        tx.settledVia ? (
-          <span title={tx.settledAt ? "Settled " + when(tx.settledAt) : undefined}>{tx.settledVia}</span>
-        ) : (
-          "—"
-        ),
+      label: "Settled via · attempts",
+      render: (tx) => (
+        <>
+          {tx.settledVia ? (
+            <span title={tx.settledAt ? "Settled " + when(tx.settledAt) : undefined}>{inWords(tx.settledVia)}</span>
+          ) : (
+            "—"
+          )}
+          <br />
+          <small>{tx.verifyAttempts ?? 0} {Number(tx.verifyAttempts) === 1 ? "attempt" : "attempts"}</small>
+        </>
+      ),
     },
-    { key: "verifyAttempts", label: "Attempts", align: "right" },
     {
       key: "failureReason",
       label: "Failure reason",
       render: (tx) => (tx.failureReason ? <span className="pay-reason">{tx.failureReason}</span> : "—"),
     },
-    { key: "createdAt", label: "Created", className: "muted", render: (tx) => when(tx.createdAt) },
     {
       key: "act",
       label: "",

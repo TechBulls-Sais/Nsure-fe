@@ -46,6 +46,7 @@ import RenewalTab from "./GroupRenewal";
 import GroupCreditTab from "./GroupCredit";
 import { ActivationWizard, openPdf } from "./GroupLife";
 import { CURRENCY } from "./data";
+import { todayIso } from "./data";
 
 // Group administration (GL01-GL05): schemes and benefit categories, members as cover episodes with underwriting of
 // cover above the free-cover limit, staged census batches with an explicit commit, and monthly scheme billing.
@@ -89,7 +90,7 @@ const number = (value, digits = 0) =>
         maximumFractionDigits: Math.max(digits, 4),
       });
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIso();
 // Every write on these screens shows its error next to the form or button that failed, so the error is not raised
 // a second time as a toast over the drawer's actions (D-41).
 const inlineErrors = (notify) => (message, tone) => {
@@ -498,7 +499,9 @@ function SchemeDetail({ session, notify, profile, schemeRef, onBack }) {
             Activate master policy
           </Button>
         )}
-        {d && can(profile, "MANAGE_SCHEME") && !d.members.length && !d.censusBatches.length && !d.invoices.length && (
+        {/* Only a scheme still in set-up can have been created by mistake; an activated one is closed instead. The
+            server makes the full check (quote, members, census, invoices, claims, loans, lender agreement…). */}
+        {d && can(profile, "MANAGE_SCHEME") && scheme.status === "SETUP" && !d.members.length && !d.censusBatches.length && !d.invoices.length && (
           <DeleteScheme session={session} notify={notify} scheme={scheme} onDeleted={onBack} />
         )}
         <Button variant="secondary" icon={ArrowLeft} onClick={onBack}>
@@ -2375,6 +2378,11 @@ function ClaimsTab({ session, notify, profile, detail }) {
             {deciding.action === "APPROVE" && deciding.claim.benefitType === "CRITICAL_ILLNESS" && (
               <Field label="Survival confirmed on" hint="The survival period after diagnosis must have passed (30 days).">
                 <input className="input" type="date" max={today()} value={deciding.survivalConfirmedOn || ""} onChange={(e) => setDeciding({ ...deciding, survivalConfirmedOn: e.target.value })} required />
+              </Field>
+            )}
+            {deciding.action === "APPROVE" && deciding.claim.benefitType === "GLA" && (
+              <Field label="Death evidence seen" full hint="The death certificate or civil register reference. Cover is not paid on the notification alone.">
+                <input className="input" minLength={5} maxLength={200} value={deciding.deathEvidence || ""} onChange={(e) => setDeciding({ ...deciding, deathEvidence: e.target.value })} required placeholder="e.g. Death certificate DC-2026-001234" />
               </Field>
             )}
             {deciding.action === "APPROVE" && (
