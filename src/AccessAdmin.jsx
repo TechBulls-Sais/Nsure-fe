@@ -2,7 +2,8 @@ import React, { useEffect, useId, useState } from "react";
 import { AWAITING_APPROVAL_MESSAGE, awaitingApproval, fetchFile, request } from "./api";
 import { Dialog, can, pula, useConfirm } from "./ui/workspace";
 import "./access.css";
-import { CURRENCY } from "./data";
+import { CURRENCY, formatWhen } from "./data";
+import { todayIso } from "./data";
 
 // Access administration: roles, the permission vocabulary, users and claim approval limits. The page opens with any
 // of READ_ROLE, READ_USER or READ_PERMISSION, and each tab and action shows only with the code its endpoint checks
@@ -464,7 +465,7 @@ export default function AccessAdmin({ session, notify, profile }) {
 }
 
 const when = (value) =>
-  value ? new Date(value).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—";
+  formatWhen(value, { dateStyle: "medium", timeStyle: "short" }) || "—";
 
 /** A one-line description of a pending command's body: grants and removals, or the fields it changes. */
 /**
@@ -635,7 +636,7 @@ function EvidencePanel({ session }) {
       const blob = await fetchFile(session, "/audits/evidence/export" + (q ? "?" + q : ""));
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = "audit-evidence-" + new Date().toISOString().slice(0, 10) + ".csv";
+      link.download = "audit-evidence-" + todayIso() + ".csv";
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 500);
     } catch (err) {

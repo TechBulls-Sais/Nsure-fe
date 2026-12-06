@@ -16,7 +16,7 @@ import { request } from "../api";
 import { useTheme } from "./theme";
 import "./workspace.css";
 import "./kit.css";
-import { CURRENCY } from "../data";
+import { CURRENCY, formatWhen } from "../data";
 
 export { Dialog, Drawer, useConfirm } from "./overlay";
 
@@ -52,17 +52,9 @@ export const pula = (value) =>
     maximumFractionDigits: 2,
   });
 
-// The API sends LocalDateTime in the server's own (insurer business) timezone, so it is shown as given.
+// A recorded-at time from the API, shown on the insurer's clock (Botswana time), whatever the browser's zone.
 export const when = (value) =>
-  value
-    ? new Date(value).toLocaleString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "—";
+  formatWhen(value, { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) || "—";
 
 export function Heading({ eyebrow = "NSURE LIFE", title, subtitle, children }) {
   return (
@@ -476,6 +468,12 @@ export function Field({ label, children, full = false, hint, required = false })
 
 /** A form laid out on the app's two-column field grid with a submit row. */
 export function FormGrid({ children, onSubmit, submitLabel = "Save", busy, error, extra }) {
+  // Pages often share one action between a list and its drawers. A form that opens while an earlier action's error
+  // is still set does not show it: that error belongs to whatever failed before, not to this form. Once this form is
+  // submitted the error is cleared and set again, so its own errors always show.
+  const stale = React.useRef(error || null);
+  if (stale.current !== null && error !== stale.current) stale.current = null;
+  const shown = stale.current !== null && error === stale.current ? null : error;
   return (
     <form
       className="ws-form"
@@ -485,7 +483,7 @@ export function FormGrid({ children, onSubmit, submitLabel = "Save", busy, error
       }}
     >
       <div className="field-grid">{children}</div>
-      <ErrorNote error={error} />
+      <ErrorNote error={shown} />
       <div className="ws-form-actions">
         {extra}
         <Button type="submit" busy={busy}>

@@ -8,10 +8,24 @@ import { Badge, Button, DataTable, ErrorNote, Field, FormGrid, Heading, Panel, T
 
 const fmt = (v) => (v === null || v === undefined || v === "" ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
+/** A long unbroken value (a hash or id) shortened so it cannot run into the next column; hover shows all of it. */
+const cell = (v) => {
+  const text = fmt(v);
+  const stamp = text.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/); // an ISO timestamp: date and minute are enough
+  if (stamp) return <span title={text}>{stamp[1] + " " + stamp[2]}</span>;
+  return text.length > 28 && !/\s/.test(text) ? <span title={text}>{text.slice(0, 12) + "…" + text.slice(-6)}</span> : text;
+};
+
+/** "use_case", "USE_CASE" or "useCase" → "Use case". */
+const label = (key) => {
+  const words = /^[A-Z0-9_]+$/.test(key) ? key.toLowerCase().replace(/_/g, " ") : key.replace(/([A-Z])/g, " $1").replace(/_/g, " ");
+  return words.trim().toLowerCase().replace(/^./, (c) => c.toUpperCase());
+};
+
 /** Columns from the first row's keys (up to `max`), unless given. */
 function autoColumns(rows, keys, max = 8) {
   const k = keys || Object.keys((rows || [])[0] || {}).slice(0, max);
-  return k.map((key) => ({ key, label: key.replace(/([A-Z])/g, " $1").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), render: (r) => fmt(r[key]) }));
+  return k.map((key) => ({ key, label: label(key), render: (r) => cell(r[key]) }));
 }
 
 /** A form from field specs: [name, label, type?, options?]. */
@@ -25,9 +39,10 @@ function SpecForm({ spec, submitLabel, onSubmit, busy, error }) {
           {type === "select" ? (
             <select value={values[name] ?? ""} onChange={(e) => set(name, e.target.value)} aria-label={label}>
               <option value="">Choose…</option>
+              {/* The code is what is sent; a person reads it as words (ACCEPT_WITH_TERMS → Accept with terms). */}
               {options.map((o) => (
                 <option key={o} value={o}>
-                  {o}
+                  {/^[A-Z0-9_]+$/.test(o) ? o.charAt(0) + o.slice(1).toLowerCase().replace(/_/g, " ") : o}
                 </option>
               ))}
             </select>
@@ -64,7 +79,7 @@ function SpecForm({ spec, submitLabel, onSubmit, busy, error }) {
  * A list with an optional create form and row actions.
  *   path: GET list; form: { title, spec, method, path(values), body(values) }; actions: [{ label, run(row, ctx) }]
  */
-function ResourceTab({ session, notify, title, subtitle, path, keys, form, actions = [], extra }) {
+function ResourceTab({ session, notify, title, subtitle, path, keys, form, actions = [], extra, onChanged }) {
   const list = useResource(session, path, []);
   const action = useAction(notify);
   const [result, setResult] = useState(null);
@@ -74,6 +89,7 @@ function ResourceTab({ session, notify, title, subtitle, path, keys, form, actio
     if (r) {
       setResult(r.data);
       list.reload();
+      onChanged?.(method, url, body);
     }
     return r;
   };
@@ -109,7 +125,7 @@ function ResourceTab({ session, notify, title, subtitle, path, keys, form, actio
             busy={action.busy}
             error={action.error}
             onSubmit={async (values, reset) => {
-              const r = await call(form.method || "POST", form.path(values), form.body ? form.body(values) : values, form.success || "Saved");
+              const r = await call(form.method || "POST", form.path(values), form.body ? form.body(values, rows) : values, form.success || "Saved");
               if (r) reset();
             }}
           />
@@ -214,7 +230,19 @@ export default function ControlsExtensions({ session, notify }) {
             subtitle="By amount, loading, decision type, product and highest risk class (NS-IL02-004)."
             path="/underwriting/authorities"
             keys={["roleId", "role", "maxSumAssured", "maxLoadingPercent", "decisionTypes", "products", "maxRiskClass"]}
-            form={{ title: "Set an authority", method: "PUT", spec: [["roleId", "Role id", "number"], ["maxSumAssured", "Max sum assured", "number"], ["maxLoadingPercent", "Max loading %", "number"], ["products", "Products (comma-separated)"], ["maxRiskClass", "Highest risk class", "select", ["STANDARD", "RATED", "HEAVILY_RATED", "DECLINED"]]], path: (v) => `/underwriting/authorities/${v.roleId}` }}
+            form={{
+              title: "Set an authority",
+              subtitle: "Fill in only what changes: a blank field keeps the role's current value. To remove a limit, use Underwriting → Authority limits.",
+              method: "PUT",
+              spec: [["roleId", "Role id", "number"], ["maxSumAssured", "Max sum assured", "number"], ["maxLoadingPercent", "Max loading %", "number"], ["decisionTypes", "Decision types (comma-separated: ACCEPT_STANDARD, ACCEPT_WITH_TERMS, POSTPONE, DECLINE)"], ["products", "Products (comma-separated)"], ["maxRiskClass", "Highest risk class", "select", ["STANDARD", "RATED", "HEAVILY_RATED", "DECLINED"]]],
+              path: (v) => `/underwriting/authorities/${v.roleId}`,
+              // The API replaces the whole authority (a blank amount even removes it), so start from the current row.
+              body: (v, rows) => {
+                const current = rows.find((r) => String(r.roleId) === String(v.roleId)) || {};
+                const pick = (k) => (v[k] === undefined || String(v[k]).trim() === "" ? current[k] ?? undefined : v[k]);
+                return { maxSumAssured: pick("maxSumAssured"), maxLoadingPercent: pick("maxLoadingPercent"), decisionTypes: pick("decisionTypes"), products: pick("products"), maxRiskClass: pick("maxRiskClass") };
+              },
+            }}
           />
         )}
       </>
@@ -229,10 +257,10 @@ export default function ControlsExtensions({ session, notify }) {
             {...p}
             key="cor"
             title="Corrective events"
-            subtitle="Reverse an applied endorsement or a paid benefit; approved by someone else, with billing and ledger reversed (NS-IL03-006)."
+            subtitle="Someone else approves. A corrected endorsement has everything it changed put back (sum assured, premium and plan, payer, owner, payment frequency, contact details, and any life, rider or beneficiary it added or removed), and a paid benefit posts the opposite journal (NS-IL03-006)."
             path="/servicing/corrections"
             keys={["ref", "targetType", "targetRef", "policyRef", "reason", "status", "effect", "requestedBy", "decidedBy"]}
-            form={{ title: "Ask for a correction", spec: [["targetType", "What", "select", ["ENDORSEMENT", "BENEFIT_PAYMENT"]], ["targetRef", "Reference"], ["reason", "What was wrong", "textarea"]], path: () => "/servicing/corrections", submitLabel: "Request correction", success: "Correction requested" }}
+            form={{ title: "Ask for a correction", subtitle: "Approval puts back what the endorsement changed: its sum assured, premium and plan, the payer, owner, payment frequency or contact details, and any life, rider or beneficiary it added or removed. Someone else approves it.",spec: [["targetType", "What", "select", ["ENDORSEMENT", "BENEFIT_PAYMENT"]], ["targetRef", "Reference"], ["reason", "What was wrong", "textarea"]], path: () => "/servicing/corrections", submitLabel: "Request correction", success: "Correction requested" }}
             actions={decide((r) => `/servicing/corrections/${r.ref}/decision`)}
           />
         ) : s === "rules" ? (
@@ -655,7 +683,9 @@ function Rehabilitation({ session, notify }) {
           title={"Rehabilitation and review requirements · " + claim}
           subtitle="Blocking requirements hold approval until completed or waived (NS-GL02-004)."
           path={`/group/claims/${claim}/rehabilitation`}
-          form={{ title: "Add a requirement", spec: [["requirement", "Requirement", "textarea"], ["dueDate", "Due date", "date"], ["blocking", "Holds approval", "checkbox"]], path: () => `/group/claims/${claim}/rehabilitation` }}
+          form={{ title: "Add a requirement", spec: [["requirement", "Requirement", "textarea"], ["dueDate", "Due date", "date"], ["blocking", "Holds approval", "checkbox"]], path: () => `/group/claims/${claim}/rehabilitation`,
+            // The API treats a missing flag as blocking; send what the box shows, ticked or not.
+            body: (v) => ({ ...v, blocking: Boolean(v.blocking) }) }}
           actions={[{ label: "Complete", when: (r) => r.status === "OPEN", run: (r, { call }) => call("POST", `/group/claims/${claim}/rehabilitation/${r.id}/close`, { status: "COMPLETED", note: prompt("What was done?") || "Completed" }, "Completed") }]}
         />
       )}
@@ -666,6 +696,12 @@ function Rehabilitation({ session, notify }) {
 function Investments({ session, notify }) {
   const [policy, setPolicy] = useState("");
   const [fund, setFund] = useState("BALANCED");
+  // Loading prices happens in the Funds tab; bump this so the Prices list below fetches again and shows them.
+  const [pricesVersion, setPricesVersion] = useState(0);
+  const pricesLoaded = (method, url, body) => {
+    if (body?.fundCode) setFund(String(body.fundCode).trim().toUpperCase());
+    setPricesVersion((v) => v + 1);
+  };
   return (
     <>
       <ResourceTab
@@ -677,6 +713,7 @@ function Investments({ session, notify }) {
         path="/investments/funds"
         keys={["code", "name", "riskClass", "allocationChargePercent", "managementFeePercent", "status", "latestPrice"]}
         form={{ title: "Mock asset-manager price feed", subtitle: "Generates proposed prices; another person approves each before use.", spec: [["fundCode", "Fund"], ["from", "From", "date"], ["days", "Days", "number"]], path: () => "/investments/prices/mock-feed", submitLabel: "Load prices" }}
+        onChanged={pricesLoaded}
       />
       <Panel title="Prices awaiting approval">
         <Field label="Fund">
@@ -686,7 +723,7 @@ function Investments({ session, notify }) {
       <ResourceTab
         session={session}
         notify={notify}
-        key={"prices-" + fund}
+        key={"prices-" + fund + "-" + pricesVersion}
         title={"Prices · " + fund}
         path={`/investments/funds/${fund}/prices`}
         keys={["id", "priceDate", "bid", "offer", "source", "status", "proposedBy", "approvedBy"]}

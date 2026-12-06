@@ -3,6 +3,7 @@ import { CheckCircle2, Download, FileUp, Play, Rocket, RotateCcw, Send, ShieldOf
 import { request } from "../api";
 import { Badge, Button, DataTable, Dialog, ErrorNote, Field, FormGrid, can, useAction, useResource, when } from "../ui/workspace";
 import { CURRENCY } from "../data";
+import { todayIso } from "../data";
 
 // SH02 release workspace for one product configuration (NS-SH02-001/002/003/006, AT-SH02-01, NS-SH03-006): the
 // release checklist, the release manifest (frozen with its checksum at approval), the golden cases an actuary
@@ -57,7 +58,9 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
       setGolden(null);
       checklist.reload();
       versions.reload();
-      if (result.id && result.status) onChanged?.(result);
+      // Lifecycle steps answer with the configuration; golden-case steps answer with the golden case, which also
+      // has an id and a status. Only the configuration itself replaces the one open here.
+      if (result.id != null && String(result.id) === String(config.id) && result.status) onChanged?.(result);
     }
     return result;
   };
@@ -249,7 +252,7 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
               <Button
                 variant="secondary"
                 onClick={() =>
-                  setGolden({ label: "", dateOfBirth: "", pricedOn: new Date().toISOString().slice(0, 10), expectedPremium: "", reason: "" })
+                  setGolden({ label: "", dateOfBirth: "", pricedOn: todayIso(), expectedPremium: "", reason: "" })
                 }
               >
                 Propose a golden case

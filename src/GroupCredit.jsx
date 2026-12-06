@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Check, FileUp, HandCoins, Landmark, Pencil, ShieldCheck } from "lucide-react";
 import { request } from "./api";
 import { Badge, Button, DataTable, Drawer, ErrorNote, Field, FormGrid, Panel, can, pula, useAction, useResource, when } from "./ui/workspace";
+import { todayIso } from "./data";
 
 // Group credit life (GL06): the lender agreement, loan bordereaux with referral decisions, each loan's certificate,
 // cover history and premium schedule, lender remittance statements, interface update files with retained exceptions,
@@ -48,7 +49,7 @@ export default function GroupCreditTab({ session, notify, profile, detail }) {
   const [loan, setLoan] = useState(null);
   const a = agreement.data;
   const reloadAll = () => [agreement, loans, remittances, exceptions, refunds, claims].forEach((r) => r.reload());
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
 
   const submit = async () => {
     let call;
@@ -435,7 +436,7 @@ function LoanDrawer({ session, notify, profile, loanId, onClose, onChange }) {
   const [form, setForm] = useState(null);
   const [preview, setPreview] = useState(null);
   const l = loan.data;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const refresh = () => {
     loan.reload();
     onChange();

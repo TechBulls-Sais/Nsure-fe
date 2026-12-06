@@ -713,6 +713,9 @@ function DocumentTemplates({ session, notify, profile }) {
   const [draft, setDraft] = useState(null);
   const [generate, setGenerate] = useState(null);
   const fields = data.data?.fields || {};
+  // A draft older than a published version of the same template can no longer be published.
+  const supersededDraft = (t) =>
+    (data.data?.templates || []).some((o) => o.code === t.code && o.versionNo > t.versionNo && o.status !== "DRAFT");
   const openPdf = (blob) => {
     const url = URL.createObjectURL(blob);
     window.open(url, "_blank", "noopener");
@@ -733,7 +736,7 @@ function DocumentTemplates({ session, notify, profile }) {
   };
   const save = async () => {
     const done = await action.run(
-      () => request(session, "/portfolio/document-templates", { method: "POST", body: draft }),
+      () => request(session, "/portfolio/document-templates", { method: "POST", body: { ...draft, locked: undefined, newTemplate: !draft.locked } }),
       "Draft saved. Another person publishes it.",
     );
     if (done) {
@@ -792,7 +795,7 @@ function DocumentTemplates({ session, notify, profile }) {
               label: "",
               render: (t) => (
                 <span className="ws-row-actions">
-                  {t.status === "DRAFT" && can(profile, "ACTIVATE_PRODUCT") && t.createdBy !== profile?.username && (
+                  {t.status === "DRAFT" && !supersededDraft(t) && can(profile, "ACTIVATE_PRODUCT") && t.createdBy !== profile?.username && (
                     <Button icon={CheckCheck} busy={action.busy} onClick={() => approve(t)}>
                       Publish
                     </Button>
@@ -1110,7 +1113,8 @@ function Partners({ session, notify, profile, onChange }) {
       null,
     );
     if (done) {
-      notify(done.data.result, "success");
+      // A census with refused rows is processed (the partner sees the row errors), but it is not a clean success.
+      notify(done.data.result, /refused rows/.test(done.data.result || "") ? "error" : "success");
       requests.reload();
       onChange();
     }

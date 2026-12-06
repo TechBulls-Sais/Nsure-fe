@@ -20,6 +20,8 @@ import {
   useResource,
   when,
 } from "./ui/workspace";
+import "./fit-tables.css";
+import { todayIso } from "./data";
 
 // Care Cash hospital benefits: each event is worked out benefit by benefit against the policy's day limits.
 
@@ -36,11 +38,13 @@ const STATUS = {
   REVERSED: ["Reversed", "red"],
 };
 const PAYOUT_METHODS = ["Bank Account", "Mobile Wallet"];
-const badge = (s) => {
+const badge = (s, amount) => {
+  // An approved event with nothing payable is not waiting for payment.
+  if (s === "APPROVED" && amount != null && !(Number(amount) > 0)) return <Badge>Approved · nothing to pay</Badge>;
   const [label, tone] = STATUS[s] || [s];
   return <Badge tone={tone}>{label}</Badge>;
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIso();
 
 export default function CareCash({ session, notify, profile }) {
   const [tab, setTab] = useState("policies");
@@ -53,7 +57,7 @@ export default function CareCash({ session, notify, profile }) {
     events.reload();
   };
   return (
-    <>
+    <div className="fit-tables">
       <Heading
         eyebrow="CARE CASH"
         title="Hospital cash benefits"
@@ -64,7 +68,8 @@ export default function CareCash({ session, notify, profile }) {
         <Stat label="Events awaiting approval" value={all.filter((e) => e.status === "ASSESSED").length} tone="amber" loading={events.loading} />
         <Stat
           label="Approved, to pay"
-          value={all.filter((e) => e.status === "APPROVED" || e.status === "PAYMENT_FAILED").length}
+          // Only an approved benefit above zero waits to be paid; an approved event worth nothing is not counted.
+          value={all.filter((e) => (e.status === "APPROVED" || e.status === "PAYMENT_FAILED") && Number(e.amount) > 0).length}
           tone="blue"
           loading={events.loading}
         />
@@ -120,7 +125,7 @@ export default function CareCash({ session, notify, profile }) {
           }}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -294,7 +299,7 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                 { key: "admitDate", label: "Admitted" },
                 { key: "paidDays", label: "Days paid", align: "right" },
                 { key: "amount", label: "Benefit", align: "right", render: (r) => money(r.amount) },
-                { key: "status", label: "Status", render: (r) => badge(r.status) },
+                { key: "status", label: "Status", render: (r) => badge(r.status, r.amount) },
               ]}
             />
           </Panel>
@@ -447,7 +452,7 @@ function Events({ session, notify, profile, resource }) {
             { key: "admitDate", label: "Admitted" },
             { key: "paidDays", label: "Days paid", align: "right" },
             { key: "amount", label: "Benefit", align: "right", sortValue: (r) => Number(r.amount), render: (r) => money(r.amount) },
-            { key: "status", label: "Status", render: (r) => badge(r.status) },
+            { key: "status", label: "Status", render: (r) => badge(r.status, r.amount) },
             { key: "createdBy", label: "Recorded by" },
           ]}
         />
@@ -610,12 +615,17 @@ function Events({ session, notify, profile, resource }) {
  */
 function RuleSets({ session, notify, profile }) {
   const sets = useResource(session, "/care-cash/rules", []);
+  // What each value means and may be, in words: the codes stay in the backend.
+  const fieldList = useResource(session, "/care-cash/rules/fields", []).data || [];
+  const fields = Object.fromEntries(fieldList.map((f) => [f.key, f]));
   const action = useAction(notify);
   const [draft, setDraft] = useState(null);
   const me = (profile?.username || "").toLowerCase();
   const list = sets.data || [];
   const live = list.find((r) => r.inForce) || list[list.length - 1];
   const keys = live ? Object.keys(live.rules) : [];
+  const labelOf = (k) => fields[k]?.label || k;
+  const shown = (k, value) => fields[k]?.options?.find((o) => o.value === value)?.label ?? String(value);
   const decide = async (version, verb) => {
     const done = await action.run(
       () => request(session, "/care-cash/rules/" + version + "/" + verb, { method: "POST", body: verb === "reject" ? { reason: "Not agreed" } : {} }),
@@ -672,8 +682,8 @@ function RuleSets({ session, notify, profile }) {
         <div className="ws-kv">
           {keys.map((k) => (
             <div key={k}>
-              <small>{k}</small>
-              <strong>{String(live.rules[k])}</strong>
+              <small>{labelOf(k)}</small>
+              <strong>{shown(k, live.rules[k])}</strong>
             </div>
           ))}
         </div>
@@ -704,19 +714,35 @@ function RuleSets({ session, notify, profile }) {
           <Field label="Reason (the decision it implements)" full>
             <input value={draft.reason} onChange={(e) => setDraft({ ...draft, reason: e.target.value })} required />
           </Field>
-          {keys.map((k) => (
-            <Field key={k} label={k}>
-              <input
-                value={draft.rules[k]}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    rules: { ...draft.rules, [k]: /^\d+$/.test(e.target.value) ? Number(e.target.value) : e.target.value },
-                  })
-                }
-              />
-            </Field>
-          ))}
+          {keys.map((k) => {
+            const f = fields[k];
+            const setValue = (value) => setDraft({ ...draft, rules: { ...draft.rules, [k]: value } });
+            return (
+              <Field
+                key={k}
+                label={labelOf(k)}
+                hint={f && f.min != null && f.max != null ? f.min + " to " + f.max : undefined}
+              >
+                {f?.options ? (
+                  <select value={draft.rules[k]} onChange={(e) => setValue(e.target.value)}>
+                    {f.options.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="number"
+                    min={f?.min ?? undefined}
+                    max={f?.max ?? undefined}
+                    value={draft.rules[k]}
+                    onChange={(e) => setValue(e.target.value === "" ? "" : Number(e.target.value))}
+                  />
+                )}
+              </Field>
+            );
+          })}
         </FormGrid>
       )}
     </Panel>

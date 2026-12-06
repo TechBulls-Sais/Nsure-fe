@@ -18,12 +18,13 @@ import {
   X,
 } from "lucide-react";
 import { fetchFile, newIdempotencyKey, request, uploadFile } from "./api";
-import { money } from "./data";
+import { money, formatWhen } from "./data";
 import { useConfirm } from "./ui/overlay";
 import { can as holds } from "./ui/workspace";
 import { PayoutInstructions } from "./PayoutInstructions";
 import "./workflow.css";
 import "./access.css";
+import { todayIso } from "./data";
 
 // The demo server's checkout methods, and the ways a claim or beneficiary can be paid out.
 export const PAYMENT_METHODS = ["Orange Money", "MyZaka", "Card", "Bank EFT"];
@@ -132,15 +133,15 @@ function Item({ label, value }) {
 
 function formatDate(value) {
   if (!value) return "";
-  const date = new Date(value.length <= 10 ? value + "T00:00:00" : value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        ...(value.length > 10 ? { hour: "2-digit", minute: "2-digit" } : {}),
-      });
+  // A time is shown on the insurer's clock (Botswana time); a bare date is shown as that date.
+  return (
+    formatWhen(value, {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      ...(value.length > 10 ? { hour: "2-digit", minute: "2-digit" } : {}),
+    }) || value
+  );
 }
 export { formatDate };
 
@@ -1154,6 +1155,7 @@ function ReturnForm({ receipt, busy, onCancel, onConfirm }) {
 /** Staff view of a claim's workflow: checks, payee, and the assess / approve / reject / pay actions. */
 export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, notify }) {
   const [busy, run] = useAction(notify);
+  const me = profile?.username;
   const confirm = useConfirm();
   const [editPayee, setEditPayee] = useState(false);
   const [payout, setPayout] = useState("");
@@ -1394,12 +1396,19 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
           onSubmit={async (e) => {
             e.preventDefault();
             const f = Object.fromEntries(new FormData(e.currentTarget));
-            const ok = await call(
-              "/payee",
-              { method: "PUT", body: { ...f, verified: f.verified === "on" } },
-              "Payee saved.",
-            );
-            if (ok) setEditPayee(false);
+            const askedToVerify = f.verified === "on";
+            const ok = await call("/payee", { method: "PUT", body: { ...f, verified: askedToVerify } });
+            if (ok) {
+              setEditPayee(false);
+              // Whoever enters or changes the details cannot also verify them: the details are kept, unverified.
+              notify(
+                askedToVerify && !ok.payee?.verified
+                  ? "Payee saved, not yet verified: you entered these details, so someone else verifies them against the claim documents."
+                  : askedToVerify
+                    ? "Payee details verified."
+                    : "Payee saved.",
+              );
+            }
           }}
         >
           <div className="field-grid">
@@ -1427,9 +1436,19 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
               <span>Account / wallet number</span>
               <input name="accountRef" className="input" defaultValue={payee.accountRef} required />
             </label>
+            {/* The last person to change the payout details cannot verify them; someone else does. */}
             <label className="wf-check-label">
-              <input type="checkbox" name="verified" /> I checked these details against the claim documents
-              <small className="muted"> (if you changed the details, another person verifies them)</small>
+              <input
+                type="checkbox"
+                name="verified"
+                disabled={Boolean(me && c.payeeChangedBy && c.payeeChangedBy.toLowerCase() === me.toLowerCase())}
+              />{" "}
+              I checked these details against the claim documents
+              <small className="muted">
+                {me && c.payeeChangedBy && c.payeeChangedBy.toLowerCase() === me.toLowerCase()
+                  ? " (you entered these details, so another person verifies them)"
+                  : " (if you change the details, another person verifies them)"}
+              </small>
             </label>
           </div>
           <div className="detail-actions">
@@ -2144,7 +2163,7 @@ const NOTIFICATION_SOURCES = [
 ];
 
 export function ClaimLodgeForm({ policies = [], onSave, onCancel, submitLabel = "Lodge claim", busy, staff = false }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   // With several policies, nothing is pre-selected: the claim is filed under the chosen policy's holder,
   // so defaulting to the first (newest) policy put claims under the wrong customer.
   const [policyId, setPolicyId] = useState(policies.length === 1 ? policies[0].id : "");

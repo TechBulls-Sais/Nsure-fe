@@ -172,14 +172,11 @@ function ControlList({ session, notify, profile, onChange }) {
             key: "act",
             label: "",
             render: (r) => (
-              <div className="ws-row-actions">
-                <Button variant="secondary" icon={History} onClick={() => setHistoryOf(r)}>
-                  History
-                </Button>
+              // Icon buttons (named for screen readers and on hover) keep the table inside its panel.
+              <div className="ws-row-actions ctl-row-actions">
+                <Button variant="secondary" icon={History} aria-label={"History of " + r.name} title="History" onClick={() => setHistoryOf(r)} />
                 {canChange && (
-                  <Button variant="secondary" icon={Pencil} onClick={() => setEditing(r)}>
-                    Change
-                  </Button>
+                  <Button variant="secondary" icon={Pencil} aria-label={"Change " + r.name} title="Change" onClick={() => setEditing(r)} />
                 )}
               </div>
             ),

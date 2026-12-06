@@ -145,10 +145,26 @@ function PrivacyRequests({ session, notify, profile }) {
               <Field label="Reason and legal basis" full>
                 <textarea value={decision.reason} onChange={(e) => setDecision({ ...decision, reason: e.target.value })} />
               </Field>
+              {["ERASURE", "CORRECTION"].includes(open.requestType) && decision.outcome !== "REFUSED" && (
+                <Field label="Change that carried it out" hint="The contact change, endorsement or other record that made the change" full>
+                  <input value={decision.actionRef || ""} onChange={(e) => setDecision({ ...decision, actionRef: e.target.value })} placeholder="e.g. CCH-00012" />
+                </Field>
+              )}
+              {open.requestType === "ERASURE" && decision.outcome !== "REFUSED" && (
+                <Field label="What was removed and what is kept by law" full>
+                  <textarea
+                    value={decision.retained || ""}
+                    onChange={(e) => setDecision({ ...decision, retained: e.target.value })}
+                    placeholder="e.g. Marketing consent and old contact details removed; policy and claim records kept for the retention period."
+                  />
+                </Field>
+              )}
               <Button busy={action.busy} onClick={submitDecision} disabled={decision.reason.trim().length < 10}>Decide</Button>
             </div>
           )}
           {open.status === "CLOSED" && <p>Decided {open.outcome} by {open.decidedBy}: {open.decisionReason}</p>}
+          {open.status === "CLOSED" && open.actionRef && <p>Carried out by {open.actionRef}.</p>}
+          {open.status === "CLOSED" && open.retained && <p>Removed and kept: {open.retained}</p>}
         </Drawer>
       )}
     </Panel>

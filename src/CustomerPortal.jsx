@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { request, uploadFile } from "./api";
-import { money, CURRENCY } from "./data";
+import { money, CURRENCY, formatWhen } from "./data";
 import "./customer-policies.css";
 import CoveredLives, { LifeCoverList, completeLives, livesBody, useLifeQuote } from "./CoveredLives";
 import {
@@ -936,7 +936,7 @@ export default function CustomerPortal({
                     </strong>
                     <small>
                       {item.id}
-                      {item.updatedAt ? " · saved " + String(item.updatedAt).replace("T", " ").slice(0, 16) : ""}
+                      {item.updatedAt ? " · saved " + formatWhen(item.updatedAt, { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}
                       {item.outstanding?.length ? " · still to do: " + item.outstanding.length : ""}
                     </small>
                     <div className="customer-offer-actions">

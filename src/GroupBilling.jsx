@@ -3,6 +3,7 @@ import { Check, HandCoins, ShieldAlert } from "lucide-react";
 import { request } from "./api";
 import { Badge, Button, DataTable, Drawer, ErrorNote, Field, FormGrid, Panel, can, pula, useAction, useResource, when } from "./ui/workspace";
 import { CURRENCY } from "./data";
+import { todayIso } from "./data";
 
 // Group billing and membership pieces (GL04/GL05): held census rows and their review, member cover history,
 // supplementary adjustments on an invoice, the sponsor account (lump-sum payments, held money, exceptions, arrears
@@ -27,7 +28,7 @@ export async function downloadCensusTemplate(session, schemeRef, categories, sav
   const codes = categories.map((c) => c.code);
   const first = codes[0] || "STAFF";
   const other = codes[1] || first;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const lines = [
     data.header,
     `EMP-1001,Kagiso,Sebina,1988-04-12,${first},180000,JOIN,${today},Y,${today},HR-1,123456789,MEMBER,`,

@@ -22,11 +22,13 @@ import {
 } from "./ui/workspace";
 import "./reinsurance.css";
 import { CURRENCY } from "./data";
+import "./fit-tables.css";
+import { todayIso } from "./data";
 
 // SH07 reinsurance: treaties (drafted, then approved by someone else), automatic cessions on premium received under
 // an approved treaty, claim recoveries kept apart from the customer payout, and monthly bordereaux.
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIso();
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const endOfYear = () => new Date().getFullYear() + "-12-31";
 const share = (v) => (v === null || v === undefined ? "—" : (Number(v) * 100).toFixed(2) + "%");
@@ -50,7 +52,7 @@ export default function Reinsurance({ session, notify, profile }) {
   const referred = (facultative.data || []).filter((f) => f.status === "REFERRED" || f.status === "OFFERED").length;
 
   return (
-    <>
+    <div className="fit-tables">
       <Heading
         eyebrow="REINSURANCE"
         title="Reinsurance"
@@ -95,7 +97,7 @@ export default function Reinsurance({ session, notify, profile }) {
       {tab === "bordereaux" && (
         <Bordereaux session={session} notify={notify} profile={profile} treaties={list} onChange={treaties.reload} />
       )}
-    </>
+    </div>
   );
 }
 
@@ -365,10 +367,24 @@ function Treaties({ session, notify, profile, resource }) {
           emptyDetail="Draft a quota share or surplus treaty to start ceding risk."
           searchPlaceholder="Search treaties, reinsurers, products…"
           columns={[
-            { key: "ref", label: "Treaty" },
-            { key: "name", label: "Name" },
-            { key: "reinsurer", label: "Reinsurer" },
-            { key: "treatyType", label: "Type", render: (r) => typeLabel(r.treatyType) },
+            // Treaty and version, name and type, reinsurer and participants share a column so the register fits.
+            { key: "ref", label: "Treaty · version", render: (r) => <>{r.ref}<br />{"v" + r.version + (r.amendsRef ? " amends " + r.amendsRef : "")}</> },
+            { key: "name", label: "Name · type", render: (r) => <>{r.name}<br />{typeLabel(r.treatyType)}</> },
+            {
+              key: "reinsurer",
+              label: "Reinsurer · participants",
+              render: (r) => (
+                <>
+                  {r.reinsurer}
+                  {(r.participants || []).length > 0 && (
+                    <>
+                      <br />
+                      {r.participants.map((p) => p.reinsurer + " " + Number(p.sharePercent).toFixed(0) + "%" + (p.lead ? " (lead)" : "")).join(", ")}
+                    </>
+                  )}
+                </>
+              ),
+            },
             {
               key: "terms",
               label: "Terms",
@@ -384,12 +400,6 @@ function Treaties({ session, notify, profile, resource }) {
                 (r.reportingFrequency ? " · " + r.reportingFrequency.toLowerCase() + " " + (r.bordereauFormat || "") : "") +
                 (r.policyRef ? " · policy " + r.policyRef : ""),
             },
-            {
-              key: "participants",
-              label: "Participants",
-              render: (r) => (r.participants || []).map((p) => p.reinsurer + " " + Number(p.sharePercent).toFixed(0) + "%" + (p.lead ? " (lead)" : "")).join(", "),
-            },
-            { key: "version", label: "Version", render: (r) => "v" + r.version + (r.amendsRef ? " amends " + r.amendsRef : "") },
             { key: "products", label: "Products", render: (r) => (r.products || []).join(", ") },
             {
               key: "period",
@@ -473,14 +483,12 @@ function Cessions({ session, treaties }) {
         emptyDetail="A cession is recorded when a premium is received on a policy an approved treaty covers."
         searchPlaceholder="Search policy, treaty, product…"
         columns={[
-          { key: "ref", label: "Cession" },
-          { key: "createdAt", label: "Date", render: (r) => when(r.createdAt) },
+          { key: "ref", label: "Cession · date", sortValue: (r) => r.createdAt, render: (r) => <>{r.ref}<br /><small>{when(r.createdAt)}</small></> },
           { key: "treatyRef", label: "Treaty" },
           { key: "policyRef", label: "Policy" },
           { key: "product", label: "Product" },
           { key: "cededShare", label: "Share", align: "right", render: (r) => share(r.cededShare) },
-          { key: "sumAssured", label: "Sum assured", align: "right", render: (r) => pula(r.sumAssured) },
-          { key: "cededSum", label: "Ceded sum", align: "right", render: (r) => pula(r.cededSum) },
+          { key: "sumAssured", label: "Sum assured / ceded", align: "right", render: (r) => <>{pula(r.sumAssured)}<br />{pula(r.cededSum)}</> },
           { key: "premium", label: "Premium", align: "right", render: (r) => pula(r.premium) },
           { key: "cededPremium", label: "Ceded premium", align: "right", render: (r) => pula(r.cededPremium) },
           { key: "receiptRef", label: "Receipt", render: (r) => r.receiptRef || "—" },
@@ -507,6 +515,8 @@ function Recoveries({ session, notify, profile, resource }) {
   const action = useAction(notify);
   const manage = can(profile, "MANAGE_REINSURANCE");
   const show = (r) => {
+    // An error from another recovery is not about the one being opened.
+    action.setError("");
     setForm({ amount: String(r.recoveryAmount ?? ""), reference: "", note: "" });
     setOpen(r);
   };
@@ -765,8 +775,7 @@ function Exposures({ session }) {
         searchPlaceholder="Search policy, life, treaty…"
         columns={[
           { key: "ref", label: "Exposure" },
-          { key: "policyRef", label: "Policy", render: (r) => r.policyRef + " v" + r.version },
-          { key: "customerRef", label: "Life" },
+          { key: "policyRef", label: "Policy · life", render: (r) => <>{r.policyRef + " v" + r.version}<br />{r.customerRef}</> },
           { key: "product", label: "Product" },
           { key: "sumAssured", label: "Sum assured", align: "right", render: (r) => pula(r.sumAssured) },
           { key: "aggregateSum", label: "Life total", align: "right", render: (r) => pula(r.aggregateSum) },

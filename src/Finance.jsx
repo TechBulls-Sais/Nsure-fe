@@ -21,6 +21,8 @@ import {
   when,
 } from "./ui/workspace";
 import { CURRENCY } from "./data";
+import "./fit-tables.css";
+import { todayIso } from "./data";
 
 // SH08 insurance subledger: trial balance, journals, posting rules, periods, exceptions and GL export.
 
@@ -29,7 +31,7 @@ const thisMonth = () => new Date().toISOString().slice(0, 7);
 export default function Finance({ session, notify, profile }) {
   const [tab, setTab] = useState("balance");
   return (
-    <>
+    <div className="fit-tables">
       <Heading
         eyebrow="INSURANCE SUBLEDGER"
         title="Finance"
@@ -67,7 +69,7 @@ export default function Finance({ session, notify, profile }) {
       {tab === "billing" && <Billing session={session} notify={notify} profile={profile} />}
       {tab === "collections" && <DebitOrders session={session} notify={notify} profile={profile} />}
       {tab === "reconciliation" && <Reconciliation session={session} notify={notify} profile={profile} />}
-    </>
+    </div>
   );
 }
 
@@ -318,7 +320,7 @@ function Rules({ session, notify, profile }) {
   const confirm = useConfirm();
   const me = profile?.username;
   // The local calendar date (not UTC), so a change made after midnight is not dated yesterday.
-  const today = new Date().toLocaleDateString("en-CA");
+  const today = todayIso();
   const all = rules.data || [];
   const pendingFor = (eventType) => all.find((r) => r.eventType === eventType && r.approvalStatus === "PENDING_APPROVAL");
   const latestFor = (eventType) => all.filter((r) => r.eventType === eventType).reduce((a, r) => Math.max(a, r.version), 0);
@@ -433,12 +435,11 @@ function Rules({ session, notify, profile }) {
           searchPlaceholder="Search event, account, domain…"
           onRowClick={can(profile, "MANAGE_FINANCE") ? startEdit : undefined}
           columns={[
-            { key: "eventType", label: "Event" },
-            { key: "version", label: "Version", render: (r) => "v" + r.version },
-            { key: "debitAccount", label: "Debit" },
-            { key: "creditAccount", label: "Credit" },
-            { key: "domain", label: "Domain" },
-            { key: "product", label: "Product", render: (r) => r.product || "All" },
+            // Paired columns (event and version, debit and credit, domain and product, proposer and decider)
+            // keep the register inside its panel instead of hiding the last columns behind a sideways scroll.
+            { key: "eventType", label: "Event · version", render: (r) => <>{r.eventType}<br />{"v" + r.version}</> },
+            { key: "debitAccount", label: "Debit / credit", render: (r) => <>{r.debitAccount}<br />{r.creditAccount}</> },
+            { key: "domain", label: "Domain · product", render: (r) => <>{r.domain}<br />{r.product || "All"}</> },
             { key: "costCentre", label: "Cost centre", render: (r) => r.costCentre || "—" },
             { key: "status", label: "Posts", render: (r) => <Badge>{r.status.replace("_", " ")}</Badge> },
             { key: "failureMode", label: "On failure", render: (r) => (r.failureMode === "BLOCK" ? <Badge tone="red">Blocks</Badge> : "Exception") },
@@ -452,8 +453,7 @@ function Rules({ session, notify, profile }) {
               label: "Approval",
               render: (r) => <Badge>{r.inForce ? "IN FORCE" : r.approvalStatus.replace("_", " ")}</Badge>,
             },
-            { key: "updatedBy", label: "Proposed by" },
-            { key: "approvedBy", label: "Decided by", render: (r) => r.approvedBy || "—" },
+            { key: "updatedBy", label: "Proposed / decided by", render: (r) => <>{r.updatedBy}<br />{r.approvedBy || "—"}</> },
             {
               key: "act",
               label: "",
@@ -738,6 +738,11 @@ function GlExport({ session, notify, profile }) {
   const batches = useResource(session, "/finance/gl-batches", []);
   const [ack, setAck] = useState(null);
   const action = useAction(notify);
+  // A form opens clean: an error from an earlier action on the list (e.g. "Reconcile to GL totals") is not shown in it.
+  const openAck = (value) => {
+    action.setError("");
+    setAck(value);
+  };
   const confirm = useConfirm();
   const exportNow = async () => {
     const ok = await confirm({
@@ -874,7 +879,7 @@ function GlExport({ session, notify, profile }) {
                     <Button
                       variant="ghost"
                       icon={FileDown}
-                      onClick={() => setAck({ ref: r.ref, status: "ACCEPTED", glReference: "", note: "" })}
+                      onClick={() => openAck({ ref: r.ref, status: "ACCEPTED", glReference: "", note: "" })}
                     >
                       Record GL response
                     </Button>
@@ -886,7 +891,7 @@ function GlExport({ session, notify, profile }) {
                     </Button>
                     <Button
                       variant="ghost"
-                      onClick={() => setAck({ ref: r.ref, mode: "reconcile", glDebitTotal: "", glCreditTotal: "" })}
+                      onClick={() => openAck({ ref: r.ref, mode: "reconcile", glDebitTotal: "", glCreditTotal: "" })}
                     >
                       Enter totals
                     </Button>
@@ -1023,7 +1028,7 @@ function ManualJournals({ session, notify, profile }) {
                 setDraft({
                   description: "",
                   reason: "",
-                  accountingDate: new Date().toISOString().slice(0, 10),
+                  accountingDate: todayIso(),
                   lines: [blankLine(), blankLine()],
                 })
               }
@@ -1218,7 +1223,7 @@ function Reconciliation({ session, notify, profile }) {
   const [upload, setUpload] = useState(null);
   const [resolving, setResolving] = useState(null);
   const manage = can(profile, "MANAGE_FINANCE");
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const send = async () => {
     const done = await action.run(
       () =>
@@ -2400,7 +2405,7 @@ const OUTCOME_CHOICES = [
 function DebitOrders({ session, notify, profile }) {
   const list = useResource(session, "/collections/batches", []);
   const action = useAction(notify);
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayIso());
   const [open, setOpen] = useState(null);
   const [notes, setNotes] = useState([]);
   const [outcomes, setOutcomes] = useState({});
@@ -2408,6 +2413,8 @@ function DebitOrders({ session, notify, profile }) {
   const manage = can(profile, "MANAGE_FINANCE");
   const me = profile?.username;
   const show = (batch) => {
+    // An error from the list (e.g. "Nothing is due for collection") is not about the run being opened.
+    action.setError("");
     setOpen(batch);
     setOutcomes({});
   };
@@ -2495,7 +2502,7 @@ function DebitOrders({ session, notify, profile }) {
         />
       </Panel>
       {open && (
-        <Drawer title={"Collection run " + open.ref} description={"Collect on " + open.collectionDate + " via " + open.provider + " (simulated bank)"} onClose={() => setOpen(null)}>
+        <Drawer size="lg" title={"Collection run " + open.ref} description={"Collect on " + open.collectionDate + " via " + open.provider + " (simulated bank)"} onClose={() => setOpen(null)}>
           <div className="ws-kv">
             <div>
               <small>Status</small>
@@ -2565,14 +2572,36 @@ function DebitOrders({ session, notify, profile }) {
             searchFrom={8}
             empty="No instructions"
             columns={[
-              { key: "ref", label: "Instruction" },
-              { key: "policyRef", label: "Policy" },
-              { key: "instalmentRef", label: "Instalment" },
+              // Instruction, policy and instalment share a column so the run fits its drawer.
+              {
+                key: "ref",
+                label: "Instruction · policy",
+                render: (r) => (
+                  <>
+                    {r.ref}
+                    <br />
+                    <small>{r.policyRef + " · " + r.instalmentRef}</small>
+                  </>
+                ),
+              },
               { key: "institution", label: "From", render: (r) => CHANNEL_LABELS[r.channel] + " · " + r.institution + " " + r.accountMasked },
               { key: "amount", label: "Amount", align: "right", render: (r) => pula(r.amount) },
               { key: "status", label: "Status", render: (r) => <Badge>{r.status}</Badge> },
-              { key: "resultText", label: "Bank says", render: (r) => r.resultText || r.providerReference || "—" },
-              { key: "receiptRef", label: "Receipt", render: (r) => r.receiptRef || "—" },
+              {
+                key: "resultText",
+                label: "Bank says · receipt",
+                render: (r) => (
+                  <>
+                    {r.resultText || r.providerReference || "—"}
+                    {r.receiptRef && (
+                      <>
+                        <br />
+                        <small>{r.receiptRef}</small>
+                      </>
+                    )}
+                  </>
+                ),
+              },
               {
                 key: "act",
                 label: "",

@@ -21,6 +21,7 @@ import {
 } from "./ui/workspace";
 import "./group-admin.css";
 import { CURRENCY } from "./data";
+import { todayIso } from "./data";
 
 // Group lifecycle: scheme quotations through approval to activation, each scheme's benefits and certificates,
 // renewal, suspension and closure with their impact, and lender loan bordereaux.
@@ -53,7 +54,7 @@ const badge = (map, key) => {
   const [label, tone] = map[key] || [key];
   return <Badge tone={tone}>{label}</Badge>;
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIso();
 /** Opens a generated PDF (scheme schedule, member certificate) in a new tab; the API needs the session header. */
 export const openPdf = async (session, path, notify) => {
   try {

@@ -20,6 +20,7 @@ import {
   when,
 } from "./ui/workspace";
 import { CURRENCY } from "./data";
+import { todayIso } from "./data";
 
 // IL05 individual credit life: loans registered for a lender, each with its own credit life policy. Cover needs both
 // the disbursement and the first premium; balances come from the lender; claims and early settlements close the loan.
@@ -51,7 +52,7 @@ const statusBadge = (s) => {
   const [label, tone] = STATUS[s] || [s];
   return <Badge tone={tone}>{label}</Badge>;
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIso();
 
 export default function CreditLife({ session, notify, profile }) {
   const [tab, setTab] = useState("loans");
@@ -693,7 +694,8 @@ function LoanDrawer({ session, notify, profile, loanRef, onClose, onOpen }) {
               )}
             </Panel>
           )}
-          <RepaymentSchedule session={session} base={base} />
+          {/* Keyed on the disbursement, so the due dates appear as soon as it is recorded. */}
+          <RepaymentSchedule key={l.disbursementDate || "not-disbursed"} session={session} base={base} />
           {open && l.disbursementDate && <ClosurePreview session={session} base={base} loan={l} />}
           {open && d.settlementToday && l.disbursementDate && (
             <Panel title="If the loan were settled today">
