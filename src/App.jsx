@@ -1,4 +1,13 @@
 import Select from "./ui/Select";
+import {
+  canResendInvite,
+  inviteTokenFromPage,
+  isActivationPage,
+  kycBlockedReason,
+  kycWaitingLabel,
+  portalAccessLabel,
+  staffCustomerPayload,
+} from "./onboarding.js";
 import CoveredLives, {
   LifeCoverList,
   completeLives,
@@ -476,7 +485,7 @@ function Login({ onLogin, initialAudience = "customer", onAudienceChange }) {
           </h1>
           <p>
             {customerLogin
-              ? "Use the username and password saved on your customer record."
+              ? "Use your username and the password you chose (from your invitation or at sign-up)."
               : "Bring your people, policies, and possibilities together in one thoughtful workspace."}
           </p>
           <img
@@ -550,7 +559,7 @@ function Login({ onLogin, initialAudience = "customer", onAudienceChange }) {
                 if (opened.secondFactorRequired) {
                   // Only staff and partner accounts are asked for a code.
                   if (customerLogin) {
-                    setError("This form is for customers. Use the username and password saved on the customer.");
+                    setError("This form is for customers. Use your customer username and the password you chose.");
                     return;
                   }
                   setCode("");
@@ -560,7 +569,7 @@ function Login({ onLogin, initialAudience = "customer", onAudienceChange }) {
                 const me = await request(opened, "/me");
                 if (customerLogin && !me.data.customerPortal) {
                   closeSession(opened);
-                  setError("This form is for customers. Use the username and password saved on the customer.");
+                  setError("This form is for customers. Use your customer username and the password you chose.");
                   return;
                 }
                 // Customer accounts sign in on the customer portal only, never the operations workspace.
@@ -615,7 +624,7 @@ function Login({ onLogin, initialAudience = "customer", onAudienceChange }) {
             <div className="login-hint">
               <Icon name="Info" small />{" "}
               {customerLogin
-                ? "Use the username and password set when the customer was added."
+                ? "Use your username and the password you chose. New here? Use the link in your invitation."
                 : "Use your staff username and password, then the one-time code."}
             </div>
             {pending && (
@@ -966,7 +975,8 @@ export default function App() {
   const view =
     profile && (!isWorkspacePage(page) || (page === "overview" && !canOpen(profile, "overview"))) ? landing : page;
   useEffect(() => {
-    if (profile && !profile.customerPortal && view !== page) {
+    // NS-15: an invitation link opened on a browser where staff are signed in stays on the set-password page.
+    if (profile && !profile.customerPortal && view !== page && !isActivationPage(page)) {
       history.replaceState(null, "", "#/" + view);
       setPage(view);
     }
@@ -1142,6 +1152,10 @@ export default function App() {
     setModal({ type: "detail", entity: "policy", record: created.data });
     notify("Offer " + created.data.id + " created. Record the first premium to start cover.");
   };
+  // NS-15: the invitation link works whoever is signed in on this browser; it only sets the invited login's password.
+  if (isActivationPage(page)) {
+    return <PortalActivation token={inviteTokenFromPage(page)} />;
+  }
   if (!loggedIn) {
     const publicPages = ["overview", "home", "cover", "how-it-works", "questions"];
     if (publicPages.includes(page)) return <LandingPage section={page} />;
@@ -2434,6 +2448,8 @@ export default function App() {
                 ? "Add a policy"
               : modal.type === "customer"
                 ? "Welcome a new customer"
+                : modal.type === "invite"
+                ? "Portal invitation sent"
                 : modal.type === "claim"
                   ? "Register a claim"
                   : modal.type === "detail"
@@ -2556,14 +2572,15 @@ export default function App() {
                     body: data,
                   });
                   setCustomers((c) => [created.data, ...c]);
-                  close();
                   go("customers");
                   notify(
                     (created.data.duplicateReview ? "Customer saved and referred for duplicate review. " : "Customer saved. ") +
-                      "Sign in as " +
-                      created.data.loginUsername +
-                      " after KYC is successful.",
+                      "Someone else checks the identity evidence and verifies their KYC.",
                   );
+                  // NS-15: say where the invitation went (go() closed the form).
+                  if (created.data.portalInvite) {
+                    setModal({ type: "invite", invite: created.data.portalInvite, customer: created.data });
+                  }
                 } catch (error) {
                   // A possible duplicate (409) is answered on the form itself.
                   if (error.status === 409) throw error;
@@ -2572,6 +2589,7 @@ export default function App() {
               }}
             />
           )}
+          {modal.type === "invite" && <InviteSent invite={modal.invite} customer={modal.customer} onClose={close} />}
           {modal.type === "claim" && (
             <ClaimLodgeForm
               staff
@@ -3577,7 +3595,8 @@ function CustomerDirectory({
   );
   const picked = customers.filter((c) => selected.has(c.id));
   const single = picked.length === 1 ? picked[0] : null;
-  const pendingKyc = picked.filter((c) => c.kycStatus !== "VERIFIED");
+  // NS-14: a customer you added is verified by someone else; the server refuses it too.
+  const pendingKyc = picked.filter((c) => c.kycStatus !== "VERIFIED" && !kycBlockedReason(c, profile?.username, null));
   // EDD applies only to customers flagged for it (politically exposed), and is recorded after KYC.
   const eddReady = picked.filter((c) => c.kycStatus === "VERIFIED" && ["PENDING", "FAILED"].includes(c.eddStatus));
   // A rejection always says why; the customer sees the reason.
@@ -3630,9 +3649,9 @@ function CustomerDirectory({
       disabled: !pendingKyc.length,
       hint: pendingKyc.length
         ? null
-        : single?.kycStatus === "VERIFIED"
-          ? "KYC is already verified"
-          : "Select customers with pending KYC",
+        : single
+          ? kycBlockedReason(single, profile?.username, null)
+          : "Select customers with pending KYC that you did not add",
       onClick: async () => {
         for (const c of pendingKyc) await onKyc(c, "VERIFIED");
       },
@@ -4013,12 +4032,12 @@ function CustomerFields({ values = {}, self = false }) {
           />
         </Field>
       )}
-      <Field label={self ? "Choose a username" : "Sign-in username"}>
+      <Field label={self ? "Choose a username" : "Portal username (the customer chooses their own password)"}>
         <input
           name="username"
           className="input"
           placeholder="e.g. dineo"
-          required
+          required={self}
           minLength={3}
           pattern="[A-Za-z0-9._\-]{3,100}"
           title="3–100 letters, numbers, dots, or hyphens"
@@ -4026,18 +4045,21 @@ function CustomerFields({ values = {}, self = false }) {
           autoComplete={self ? "username" : "off"}
         />
       </Field>
-      <Field label={self ? "Choose a password" : "Sign-in password"}>
-        <input
-          name="password"
-          className="input"
-          type="password"
-          placeholder="At least 8 characters"
-          required
-          minLength={8}
-          defaultValue={values.password}
-          autoComplete="new-password"
-        />
-      </Field>
+      {/* NS-15: only the customer chooses their password; staff never type one. */}
+      {self && (
+        <Field label="Choose a password">
+          <input
+            name="password"
+            className="input"
+            type="password"
+            placeholder="At least 8 characters"
+            required
+            minLength={8}
+            defaultValue={values.password}
+            autoComplete="new-password"
+          />
+        </Field>
+      )}
       <label className="form-label full">
         <span>
           <input type="checkbox" name="pep" defaultChecked={Boolean(values.pep)} />{" "}
@@ -4214,6 +4236,143 @@ function CustomerSignup({ onLogin }) {
   );
 }
 
+/**
+ * NS-15: where the portal invitation went. The link itself is for the customer alone; only a demo installation, where
+ * no message leaves the system, shows it here so the journey can be tried.
+ */
+function InviteSent({ invite, customer, onClose }) {
+  const held = invite.messageStatus === "SUPPRESSED";
+  return (
+    <div>
+      <div className={"notice" + (held ? " warning" : "")} role="status">
+        <Icon name={held ? "ShieldAlert" : "Mail"} />
+        <p>
+          {held ? (
+            <>
+              <strong>The invitation could not be sent.</strong> {invite.heldReason} Fix the contact details, then
+              send it again from the customer record.
+            </>
+          ) : (
+            <>
+              {customer?.name || "The customer"} gets a one-time link by {invite.channel === "SMS" ? "SMS" : "email"}{" "}
+              at <strong>{invite.sentTo}</strong> to choose their own password for <strong>{invite.username}</strong>.
+              It works once and expires {formatWhen(invite.expiresAt, { dateStyle: "medium", timeStyle: "short" })}.
+            </>
+          )}
+        </p>
+      </div>
+      {invite.demoLink && (
+        <div className="notice" role="note">
+          <Icon name="Info" />
+          <p>
+            Demo installation: no message leaves the system, so the customer's link is shown here.{" "}
+            <a href={invite.demoLink} target="_blank" rel="noreferrer">
+              Open it as the customer
+            </a>
+            .
+          </p>
+        </div>
+      )}
+      <div className="modal-footer">
+        <Button onClick={onClose}>Done</Button>
+      </div>
+    </div>
+  );
+}
+
+/** NS-15: the customer chooses their own portal password with the invitation link. */
+function PortalActivation({ token }) {
+  const [state, setState] = useState({ step: "checking", username: "", error: "" });
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    request(null, "/public/portal-invite/check", { method: "POST", body: { token } })
+      .then((r) => live && setState({ step: "choose", username: r.data.username, error: "" }))
+      .catch((err) => live && setState({ step: "gone", username: "", error: err.message }));
+    return () => {
+      live = false;
+    };
+  }, [token]);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (password !== confirm) {
+      setState((s) => ({ ...s, error: "The two passwords are not the same." }));
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await request(null, "/public/portal-invite/accept", { method: "POST", body: { token, password } });
+      setState({ step: "done", username: r.data.username, error: "" });
+    } catch (err) {
+      setState((s) => ({ ...s, error: err.message }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="login-page">
+      <section className="login-story">
+        <div className="brand">
+          <img className="brand-logo" src="/brand/nsure-life-logo-light.svg" alt="Nsure Life" />
+        </div>
+        <div className="login-story-content">
+          <span className="demo-pill">Customer portal</span>
+          <h1>
+            Set up your account,
+            <br />
+            <em>with a password only you know.</em>
+          </h1>
+          <p>Our team never chooses or asks for your password.</p>
+        </div>
+        <p className="login-note">Nsure © 2026</p>
+      </section>
+      <section className="login-card">
+        <div className="login-form">
+          <a className="login-home-link" href="#/login/customer">← Customer sign-in</a>
+          {state.step === "checking" && <p className="subtitle">Checking your invitation…</p>}
+          {state.step === "gone" && (
+            <>
+              <h2>This link no longer works</h2>
+              <p className="form-error" role="alert">{state.error}</p>
+            </>
+          )}
+          {state.step === "done" && (
+            <>
+              <h2>Your password is set</h2>
+              <p className="subtitle">
+                Sign in as <strong>{state.username}</strong> with the password you just chose.
+              </p>
+              <Button icon="ArrowRight" onClick={() => (location.hash = "/login/customer")}>Go to sign-in</Button>
+            </>
+          )}
+          {state.step === "choose" && (
+            <form onSubmit={submit}>
+              <h2>Choose your password</h2>
+              <p className="subtitle">
+                For the username <strong>{state.username}</strong>. This link works once.
+              </p>
+              <Field label="New password (at least 8 characters)">
+                <input className="input" type="password" minLength={8} maxLength={128} required value={password}
+                  onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+              </Field>
+              <Field label="Type it again">
+                <input className="input" type="password" minLength={8} maxLength={128} required value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" />
+              </Field>
+              {state.error && <p className="form-error" role="alert">{state.error}</p>}
+              <Button type="submit" icon="ArrowRight" disabled={busy}>
+                {busy ? "Please wait…" : "Set my password"}
+              </Button>
+            </form>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function CustomerForm({ onSave, onCancel }) {
   // A 409 means another customer already holds this identity number (NS-SH01-002). Staff either open that record
   // or say why this is a different person; the new record is then created referred for duplicate review.
@@ -4242,11 +4401,12 @@ function CustomerForm({ onSave, onCancel }) {
           return;
         }
         const f = Object.fromEntries(new FormData(e.currentTarget));
-        save({ ...f, pep: f.pep === "on" });
+        save(staffCustomerPayload({ ...f, pep: f.pep === "on" }));
       }}
     >
       <p className="subtitle">
-        The username and password are what this customer uses on the Customer sign-in.
+        With a portal username, the customer is sent a one-time invitation to choose their own password. Nobody on
+        our team sets or sees it.
       </p>
       <div hidden={Boolean(duplicate)}>
         <CustomerFields />
@@ -4339,6 +4499,29 @@ function Detail({
   const linkedClaims = linkedPolicies.length
     ? (claims || []).filter((c) => linkedPolicies.some((p) => p.id === c.policy))
     : [];
+  // NS-14: what a pending KYC is waiting for (evidence, or a second person), from the customer's KYC record.
+  const [kycRecord, setKycRecord] = useState(null);
+  useEffect(() => {
+    if (entity !== "customer" || r.kycStatus !== "PENDING" || !can(profile, "READ_CUSTOMER")) return undefined;
+    let live = true;
+    request(session, "/portfolio/customers/" + r.id + "/kyc-record")
+      .then((res) => live && setKycRecord(res.data))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [entity, r.id, r.kycStatus, session, profile]);
+  const kycBlocked = entity === "customer" ? kycBlockedReason(r, profile?.username, kycRecord) : null;
+  // NS-15: send the portal invitation again; the earlier link stops working.
+  const [invite, setInvite] = useState(null);
+  const resendInvite = async () => {
+    try {
+      const res = await request(session, "/portfolio/customers/" + r.id + "/portal-invite", { method: "POST" });
+      setInvite({ ok: true, data: res.data });
+    } catch (err) {
+      setInvite({ ok: false, message: err.message });
+    }
+  };
   // Interactions and complaints (NS-SH01-006): the customer's service cases, by reference, for those who read cases.
   const [cases, setCases] = useState([]);
   useEffect(() => {
@@ -4410,11 +4593,12 @@ function Detail({
                 {[
                   ["Email", r.email],
                   ["Phone", r.phone],
-                  ["Verification", r.kycStatus === "VERIFIED" ? "KYC success" : r.status],
+                  ["Verification", r.kycStatus === "VERIFIED" ? "KYC success" : kycWaitingLabel(r, kycRecord) || r.status],
+                  ...(r.onboardedBy ? [["Added by", r.onboardedBy]] : []),
                   ["EDD review", eddLabel(r) || "Not required"],
                   ...(r.kycRejectionReason ? [["KYC rejected because", r.kycRejectionReason]] : []),
                   ...(r.eddRejectionReason ? [["EDD rejected because", r.eddRejectionReason]] : []),
-                  ["Sign-in", r.loginUsername || "No login yet"],
+                  ["Sign-in", r.loginUsername ? r.loginUsername + " · " + portalAccessLabel(r) : "No login yet"],
                   ["Linked policies", linkedPolicies.length],
                   [
                     "Premium in force",
@@ -4491,10 +4675,41 @@ function Detail({
                   ))}
                 </>
               )}
+              {kycBlocked && canReviewKyc && r.kycStatus !== "VERIFIED" && (
+                <p className="muted small" role="note">
+                  {kycBlocked}.
+                </p>
+              )}
+              {invite && (
+                <p className={invite.ok ? "muted small" : "form-error"} role="status">
+                  {invite.ok
+                    ? "A new invitation is on its way to " + invite.data.sentTo + "; the earlier link no longer works."
+                    : invite.message}
+                  {invite.ok && invite.data.demoLink && (
+                    <>
+                      {" "}Demo installation:{" "}
+                      <a href={invite.data.demoLink} target="_blank" rel="noreferrer">
+                        open it as the customer
+                      </a>
+                      .
+                    </>
+                  )}
+                </p>
+              )}
               <div className="detail-actions">
                 {canReviewKyc && r.kycStatus !== "VERIFIED" && (
-                  <Button icon="BadgeCheck" onClick={() => onKyc(r, "VERIFIED")}>
+                  <Button
+                    icon="BadgeCheck"
+                    disabled={Boolean(kycBlocked)}
+                    title={kycBlocked || undefined}
+                    onClick={() => onKyc(r, "VERIFIED")}
+                  >
                     KYC success
+                  </Button>
+                )}
+                {canResendInvite(r) && (can(profile, "CREATE_CUSTOMER") || can(profile, "UPDATE_CUSTOMER")) && (
+                  <Button icon="Mail" variant="secondary" onClick={resendInvite}>
+                    Send portal invitation again
                   </Button>
                 )}
                 {canReviewKyc && r.kycStatus !== "FAILED" && (
