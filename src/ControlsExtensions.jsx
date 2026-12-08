@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { request } from "./api";
-import { Badge, Button, DataTable, ErrorNote, Field, FormGrid, Heading, Panel, Tabs, useAction, useResource } from "./ui/workspace";
+import { Badge, Button, DataTable, ErrorNote, Field, FormGrid, Heading, Panel, Tabs, can, useAction, useResource } from "./ui/workspace";
+import { SIGN_OFF_FUNCTIONS, functionLabel, policyProposal, policyScopeLabel, signableFunctions, signOffPayload, signOffRows, signOffSummary } from "./configuration/signoffs";
 
 // The controls and extensions that close the 28 Nov 2026 audit gaps: one workspace page with a tab per area. Each
 // tab lists its records from the API, offers the form that creates them, and the row actions (approve, reject,
@@ -198,12 +199,12 @@ const TABS = [
   ["decisions", "Decisions D01–D18"],
 ];
 
-export default function ControlsExtensions({ session, notify }) {
+export default function ControlsExtensions({ session, notify, profile }) {
   const [tab, setTab] = useState("underwriting");
   const [sub, setSub] = useState({});
   const pick = (key, def) => sub[tab] || def;
   const subTabs = (items) => <Tabs value={pick(tab, items[0][0])} onChange={(v) => setSub((s) => ({ ...s, [tab]: v }))} tabs={items} />;
-  const p = { session, notify };
+  const p = { session, notify, profile };
 
   let body = null;
   if (tab === "underwriting") {
@@ -610,27 +611,147 @@ export default function ControlsExtensions({ session, notify }) {
   );
 }
 
-function SignOffs({ session, notify }) {
+function SignOffs({ session, notify, profile }) {
   const [ref, setRef] = useState("");
   const list = useResource(session, ref ? `/portfolio/product-configs/${ref}/signoffs` : null, []);
+  const status = useResource(session, ref ? `/portfolio/product-configs/${ref}/signoff-status` : null, null);
   const action = useAction(notify);
+  // NS-03: only the functions the server says this user may give now (never the maker, the approver, or a second
+  // function of the same revision). The release drawer offers the same buttons.
+  const mine = signableFunctions(status.data);
   return (
-    <Panel title="Release sign-offs" subtitle="Finance, Legal and Commercial each sign off the approved manifest before activation (NS-SH02-003).">
-      <Field label="Configuration reference">
-        <input value={ref} onChange={(e) => setRef(e.target.value.trim())} aria-label="Configuration reference" />
-      </Field>
-      <span className="ws-inline-actions">
-        {["FINANCE", "LEGAL", "COMMERCIAL"].map((f) => (
-          <Button key={f} variant="secondary" busy={action.busy} disabled={!ref} onClick={async () => {
-            const r = await action.run(() => request(session, `/portfolio/product-configs/${ref}/signoffs`, { method: "POST", body: { function: f, note: "Signed off" } }), f + " sign-off recorded");
-            if (r) list.reload();
-          }}>
-            Sign off as {f.toLowerCase()}
-          </Button>
-        ))}
-      </span>
-      <ErrorNote error={action.error} />
-      <DataTable columns={autoColumns(list.data || [], ["functionCode", "versionNo", "manifestChecksum", "signedBy", "signedAt"])} rows={list.data || []} empty="No sign-offs yet" />
+    <>
+      <Panel title="Release sign-offs" subtitle="Each required function signs off the approved release, each by a different person who neither made nor approved it (NS-SH02-003, NS-03). The release drawer shows the same sign-offs.">
+        <Field label="Configuration reference">
+          <input value={ref} onChange={(e) => setRef(e.target.value.trim())} aria-label="Configuration reference" />
+        </Field>
+        {status.data && (
+          <>
+            <DataTable
+              rows={signOffRows(status.data)}
+              rowKey={(r) => r.function}
+              pageSize={0}
+              columns={[
+                { key: "label", label: "Function" },
+                { key: "state", label: "Status", render: (r) => <Badge tone={r.tone}>{r.state}</Badge> },
+                { key: "by", label: "By / waiting for", render: (r) => r.by || r.waitingFor || "—" },
+              ]}
+            />
+            <p className="ws-hint">{signOffSummary(status.data)}</p>
+          </>
+        )}
+        <span className="ws-inline-actions">
+          {mine.map((f) => (
+            <Button key={f} variant="secondary" busy={action.busy} onClick={async () => {
+              const r = await action.run(() => request(session, `/portfolio/product-configs/${ref}/signoffs`, { method: "POST", body: signOffPayload(f, "APPROVED", "Signed off") }), functionLabel(f) + " sign-off recorded");
+              if (r) {
+                list.reload();
+                status.reload();
+              }
+            }}>
+              Sign off as {f.toLowerCase()}
+            </Button>
+          ))}
+        </span>
+        <ErrorNote error={action.error} />
+        <DataTable columns={autoColumns(list.data || [], ["functionCode", "decision", "revisionId", "versionNo", "manifestChecksum", "signedBy", "signedAt", "note"])} rows={list.data || []} empty="No sign-offs yet" />
+      </Panel>
+      <SignOffPolicies session={session} notify={notify} profile={profile} />
+    </>
+  );
+}
+
+/** NS-03: which functions sign off releases, by product or domain; a change waits for a second person. */
+function SignOffPolicies({ session, notify, profile }) {
+  const list = useResource(session, "/portfolio/signoff-policies", []);
+  const action = useAction(notify);
+  const [form, setForm] = useState({ scopeType: "PRODUCT", scopeValue: "", functions: [...SIGN_OFF_FUNCTIONS], reason: "" });
+  const [note, setNote] = useState("");
+  const rows = list.data || [];
+  const decide = async (row, approve) => {
+    const r = await action.run(() => request(session, `/portfolio/signoff-policies/${row.id}/decision`, { method: "POST", body: { approve, note: note.trim() || undefined } }), approve ? "Requirement approved" : "Requirement rejected");
+    if (r) {
+      setNote("");
+      list.reload();
+    }
+  };
+  return (
+    <Panel title="Sign-off requirements" subtitle="Strict default: Finance, Legal and Commercial for every product. A product or domain may require fewer or more, but only once someone other than the proposer approves the change. Who may sign (different people, never the maker or approver) is not a setting.">
+      <DataTable
+        rows={rows}
+        rowKey={(r) => r.id}
+        empty="No requirements"
+        columns={[
+          { key: "scope", label: "Applies to", render: (r) => policyScopeLabel(r) },
+          { key: "version", label: "Version", render: (r) => "v" + r.version },
+          { key: "functions", label: "Sign-offs", render: (r) => (r.functions || []).map(functionLabel).join(", ") },
+          { key: "status", label: "Status", render: (r) => <Badge tone={r.status === "ACTIVE" ? "green" : r.status === "PENDING" ? "amber" : undefined}>{r.status}</Badge> },
+          { key: "proposedBy", label: "Proposed", render: (r) => r.proposedBy + (r.reason ? " · " + r.reason : "") },
+          { key: "decidedBy", label: "Decided", render: (r) => (r.decidedBy ? r.decidedBy + (r.decisionNote ? " · " + r.decisionNote : "") : "—") },
+          {
+            key: "actions",
+            label: "",
+            render: (r) =>
+              r.youCanDecide ? (
+                <span className="detail-actions">
+                  <Button variant="secondary" busy={action.busy} onClick={() => decide(r, true)}>Approve</Button>
+                  <Button variant="ghost" busy={action.busy} disabled={!note.trim()} onClick={() => decide(r, false)}>Reject</Button>
+                </span>
+              ) : r.status === "PENDING" ? (
+                <small className="muted">Waiting for someone other than {r.proposedBy}</small>
+              ) : null,
+          },
+        ]}
+      />
+      {rows.some((r) => r.youCanDecide) && (
+        <Field label="Decision note" hint="Needed to reject; kept with the decision.">
+          <input value={note} onChange={(e) => setNote(e.target.value)} aria-label="Decision note" />
+        </Field>
+      )}
+      {can(profile, "MANAGE_SIGNOFF_POLICY") && (
+        <FormGrid
+          submitLabel="Propose change"
+          busy={action.busy}
+          onSubmit={async () => {
+            const r = await action.run(() => request(session, "/portfolio/signoff-policies", { method: "POST", body: policyProposal(form) }), "Change proposed; another person approves it");
+            if (r) {
+              setForm({ ...form, reason: "" });
+              list.reload();
+            }
+          }}
+        >
+          <Field label="Applies to">
+            <select value={form.scopeType} onChange={(e) => setForm({ ...form, scopeType: e.target.value })} aria-label="Applies to">
+              <option value="PRODUCT">One product</option>
+              <option value="DOMAIN">A domain (risk class)</option>
+              <option value="DEFAULT">Every product (default)</option>
+            </select>
+          </Field>
+          {form.scopeType !== "DEFAULT" && (
+            <Field label={form.scopeType === "DOMAIN" ? "Domain" : "Product"}>
+              <input value={form.scopeValue} onChange={(e) => setForm({ ...form, scopeValue: e.target.value })} required aria-label="Product or domain" placeholder={form.scopeType === "DOMAIN" ? "e.g. Individual Life" : "e.g. Family Funeral"} />
+            </Field>
+          )}
+          <Field label="Functions that sign off">
+            <span className="ws-inline-actions">
+              {SIGN_OFF_FUNCTIONS.map((fn) => (
+                <label key={fn}>
+                  <input
+                    type="checkbox"
+                    checked={form.functions.includes(fn)}
+                    onChange={(e) => setForm({ ...form, functions: e.target.checked ? [...form.functions, fn] : form.functions.filter((x) => x !== fn) })}
+                  />{" "}
+                  {functionLabel(fn)}
+                </label>
+              ))}
+            </span>
+          </Field>
+          <Field label="Reason" full>
+            <input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} required aria-label="Reason for the change" />
+          </Field>
+        </FormGrid>
+      )}
+      <ErrorNote error={action.error || list.error} />
     </Panel>
   );
 }

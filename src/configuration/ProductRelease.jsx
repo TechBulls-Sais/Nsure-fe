@@ -4,6 +4,7 @@ import { request } from "../api";
 import { Badge, Button, DataTable, Dialog, ErrorNote, Field, FormGrid, can, useAction, useResource, when } from "../ui/workspace";
 import { CURRENCY } from "../data";
 import { todayIso } from "../data";
+import { canActivateRelease, signableFunctions, signOffPayload, signOffRows, signOffSummary, functionLabel } from "./signoffs";
 
 // SH02 release workspace for one product configuration (NS-SH02-001/002/003/006, AT-SH02-01, NS-SH03-006): the
 // release checklist, the release manifest (frozen with its checksum at approval), the golden cases an actuary
@@ -136,6 +137,10 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
               ? "The checklist passes."
               : "Approval and activation are refused until every blocking item passes."}
           </p>
+
+          {c.signOffs && ["Approved", "Scheduled", "Active"].includes(c.status) && (
+            <SignOffSection status={c.signOffs} busy={busy} onSign={(fn, decision, note) => act("/signoffs", signOffPayload(fn, decision, note), functionLabel(fn) + (decision === "REJECTED" ? " rejection recorded." : " sign-off recorded."))} />
+          )}
 
           <h3 className="section-title">Release manifest</h3>
           <div className="ws-kv">
@@ -305,7 +310,7 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
                 Approve release
               </Button>
             )}
-            {actions.includes("activate") && can(profile, "ACTIVATE_PRODUCT") && !madeByMe && (
+            {canActivateRelease(c) && can(profile, "ACTIVATE_PRODUCT") && !madeByMe && (
               <Button icon={Rocket} busy={busy} onClick={() => act("/activate", null, "Released to the catalogue.")}>
                 Activate
               </Button>
@@ -375,6 +380,87 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
         </>
       )}
     </Dialog>
+  );
+}
+
+/**
+ * NS-03: the functional sign-offs of the approved release. Each function shows who signed, or who still can; the
+ * sign-off buttons appear only for the functions the server says this user may give now.
+ */
+function SignOffSection({ status, busy, onSign }) {
+  const [rejecting, setRejecting] = useState(null);
+  const [note, setNote] = useState("");
+  const rows = signOffRows(status);
+  const mine = signableFunctions(status);
+  const blockedForMe = rows.filter((r) => r.state === "Outstanding" && !r.youCanSign && r.youCannotSignBecause);
+  const sign = async (fn, decision) => {
+    const done = await onSign(fn, decision, decision === "REJECTED" ? note : "Reviewed against the approved manifest");
+    if (done) {
+      setRejecting(null);
+      setNote("");
+    }
+  };
+  return (
+    <>
+      <h3 className="section-title">Functional sign-offs</h3>
+      <DataTable
+        rows={rows}
+        pageSize={0}
+        rowKey={(r) => r.function}
+        empty="No sign-offs"
+        columns={[
+          { key: "label", label: "Function" },
+          { key: "state", label: "Status", render: (r) => <Badge tone={r.tone}>{r.state}</Badge> },
+          {
+            key: "by",
+            label: "By / waiting for",
+            render: (r) => (r.by ? r.by + (r.at ? " · " + when(r.at) : "") + (r.note ? " · " + r.note : "") : r.waitingFor || "—"),
+          },
+        ]}
+      />
+      <p className="ws-hint">
+        {signOffSummary(status)}
+        {status.approvedBy ? " Approved by " + status.approvedBy + (status.madeBy ? ", made by " + status.madeBy : "") + ": neither signs off." : ""}
+      </p>
+      {blockedForMe.length > 0 && mine.length === 0 && (
+        <p className="ws-hint">{blockedForMe[0].youCannotSignBecause}</p>
+      )}
+      {mine.length > 0 && !rejecting && (
+        <div className="detail-actions">
+          {mine.map((fn) => (
+            <React.Fragment key={fn}>
+              <Button icon={CheckCircle2} busy={busy} onClick={() => sign(fn, "APPROVED")}>
+                Sign off as {functionLabel(fn).toLowerCase()}
+              </Button>
+              <Button variant="secondary" icon={XCircle} onClick={() => setRejecting(fn)}>
+                Reject as {functionLabel(fn).toLowerCase()}
+              </Button>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
+      {rejecting && (
+        <div className="wf-reason">
+          <textarea
+            className="textarea"
+            rows={2}
+            maxLength={500}
+            aria-label={"Why " + functionLabel(rejecting) + " rejects the release"}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="What must change before this function signs off"
+          />
+          <div className="detail-actions">
+            <Button variant="secondary" onClick={() => setRejecting(null)}>
+              Back
+            </Button>
+            <Button disabled={!note.trim()} busy={busy} onClick={() => sign(rejecting, "REJECTED")}>
+              Confirm rejection
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
