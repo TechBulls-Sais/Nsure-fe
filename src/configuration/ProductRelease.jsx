@@ -4,7 +4,8 @@ import { request } from "../api";
 import { Badge, Button, DataTable, Dialog, ErrorNote, Field, FormGrid, can, useAction, useResource, when } from "../ui/workspace";
 import { CURRENCY } from "../data";
 import { todayIso } from "../data";
-import { canActivateRelease, signableFunctions, signOffPayload, signOffRows, signOffSummary, functionLabel } from "./signoffs";
+import { signableFunctions, signOffPayload, signOffRows, signOffSummary, functionLabel } from "./signoffs";
+import { blockedReason, checklistVerdict, contentVersions, planChangeRows, planChangeSummary, releaseButtons, versionLabel } from "./release";
 
 // SH02 release workspace for one product configuration (NS-SH02-001/002/003/006, AT-SH02-01, NS-SH03-006): the
 // release checklist, the release manifest (frozen with its checksum at approval), the golden cases an actuary
@@ -44,6 +45,7 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
   const [reason, setReason] = useState(null);
   const [golden, setGolden] = useState(null);
   const [rollbackTo, setRollbackTo] = useState("");
+  const [impactNote, setImpactNote] = useState(null);
   const me = (profile?.username || "").toLowerCase();
   const c = checklist.data;
   const madeByMe = Boolean(config.madeBy) && config.madeBy.toLowerCase() === me;
@@ -57,6 +59,7 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
     if (result) {
       setReason(null);
       setGolden(null);
+      setImpactNote(null);
       checklist.reload();
       versions.reload();
       // Lifecycle steps answer with the configuration; golden-case steps answer with the golden case, which also
@@ -73,6 +76,9 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
     }, "Signed package downloaded.");
 
   const actions = c?.actions || [];
+  // NS-04/NS-05: the buttons follow the server's answer for this user: shown for the stage, enabled only if permitted.
+  const buttons = releaseButtons(c);
+  const planRows = planChangeRows(c?.planChange, CURRENCY);
   const goldenRows = c?.goldenCases || [];
   const manifest = c?.manifest || {};
   return (
@@ -82,8 +88,8 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
       title={"Release · " + config.name}
       description={
         config.code +
-        " v" +
-        (c?.version ?? config.version) +
+        " " +
+        versionLabel(c?.version ?? config.version) +
         " · sells as " +
         (config.sellsAs || config.name) +
         " – " +
@@ -132,11 +138,71 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
               </li>
             ))}
           </ul>
-          <p className="ws-hint">
-            {c.passed
-              ? "The checklist passes."
-              : "Approval and activation are refused until every blocking item passes."}
-          </p>
+          <p className="ws-hint" data-testid="checklist-verdict">{checklistVerdict(c)}</p>
+          {(c.missing || []).length > 0 && (
+            <ul className="ws-hint release-missing">
+              {c.missing.map((m) => (
+                <li key={m}>{m}</li>
+              ))}
+            </ul>
+          )}
+
+          {c.planChange && (
+            <>
+              <h3 className="section-title">Plan on sale vs this release</h3>
+              <DataTable
+                rows={planRows}
+                pageSize={0}
+                rowKey={(r) => r.label}
+                columns={[
+                  { key: "label", label: "" },
+                  { key: "active", label: c.planChange.existingPlan ? "On sale now" + (c.planChange.baselineRevision ? " (revision " + c.planChange.baselineRevision + ")" : "") : "On sale now" },
+                  { key: "proposed", label: "This release", render: (r) => (r.changed ? <strong>{r.proposed}</strong> : r.proposed) },
+                  { key: "changed", label: "", render: (r) => (r.changed ? <Badge tone="amber">Changes</Badge> : "") },
+                ]}
+              />
+              <p className="ws-hint">{planChangeSummary(c.planChange)}</p>
+              {c.planChange.reviewed && c.planChange.review?.note && <p className="ws-hint">Review note: {c.planChange.review.note}</p>}
+              {buttons.impactReview && (
+                <>
+                  {impactNote == null ? (
+                    <div className="detail-actions">
+                      <Button
+                        variant="secondary"
+                        icon={CheckCircle2}
+                        disabled={!buttons.impactReview.enabled}
+                        title={blockedReason(buttons, "impactReview")}
+                        onClick={() => setImpactNote("")}
+                      >
+                        Record impact review
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="wf-reason">
+                      <textarea
+                        className="textarea"
+                        rows={3}
+                        maxLength={1000}
+                        aria-label="Impact review note"
+                        value={impactNote}
+                        onChange={(e) => setImpactNote(e.target.value)}
+                        placeholder="What you checked: the cover and rate change, its pricing basis, and the issued policies on this plan"
+                      />
+                      <div className="detail-actions">
+                        <Button variant="secondary" onClick={() => setImpactNote(null)}>
+                          Back
+                        </Button>
+                        <Button disabled={impactNote.trim().length < 10} busy={busy} onClick={() => act("/impact-review", { note: impactNote.trim() }, "Impact review recorded.")}>
+                          Confirm impact review
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  {!buttons.impactReview.enabled && <p className="ws-hint">{blockedReason(buttons, "impactReview")}</p>}
+                </>
+              )}
+            </>
+          )}
 
           {c.signOffs && ["Approved", "Scheduled", "Active"].includes(c.status) && (
             <SignOffSection status={c.signOffs} busy={busy} onSign={(fn, decision, note) => act("/signoffs", signOffPayload(fn, decision, note), functionLabel(fn) + (decision === "REJECTED" ? " rejection recorded." : " sign-off recorded."))} />
@@ -300,28 +366,28 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
             <p className="ws-hint">You made the current version, so another user approves, rejects or activates it.</p>
           )}
           <div className="detail-actions">
-            {actions.includes("submit") && can(profile, "UPDATE_PRODUCT") && (
-              <Button icon={Send} busy={busy} onClick={() => act("/submit", null, "Submitted for review.")}>
+            {buttons.submit && can(profile, "UPDATE_PRODUCT") && (
+              <Button icon={Send} busy={busy} disabled={!buttons.submit.enabled} title={blockedReason(buttons, "submit")} onClick={() => act("/submit", null, "Submitted for review.")}>
                 Submit for review
               </Button>
             )}
-            {actions.includes("approve") && can(profile, "ACTIVATE_PRODUCT") && !madeByMe && (
-              <Button icon={CheckCircle2} busy={busy} disabled={!c.passed && false} onClick={() => act("/approve", { note: "Checklist reviewed" }, "Approved; manifest frozen.")}>
+            {buttons.approve && can(profile, "ACTIVATE_PRODUCT") && !madeByMe && (
+              <Button icon={CheckCircle2} busy={busy} disabled={!buttons.approve.enabled} title={blockedReason(buttons, "approve")} onClick={() => act("/approve", { note: "Checklist reviewed" }, "Approved; manifest frozen.")}>
                 Approve release
               </Button>
             )}
-            {canActivateRelease(c) && can(profile, "ACTIVATE_PRODUCT") && !madeByMe && (
-              <Button icon={Rocket} busy={busy} onClick={() => act("/activate", null, "Released to the catalogue.")}>
+            {buttons.activate && can(profile, "ACTIVATE_PRODUCT") && !madeByMe && (
+              <Button icon={Rocket} busy={busy} disabled={!buttons.activate.enabled} title={blockedReason(buttons, "activate")} onClick={() => act("/activate", null, "Released to the catalogue.")}>
                 Activate
               </Button>
             )}
-            {actions.includes("reject") && can(profile, "ACTIVATE_PRODUCT") && !madeByMe && (
-              <Button variant="secondary" icon={XCircle} onClick={() => setReason({ verb: "reject", text: "" })}>
+            {buttons.reject && can(profile, "ACTIVATE_PRODUCT") && !madeByMe && (
+              <Button variant="secondary" icon={XCircle} disabled={!buttons.reject.enabled} onClick={() => setReason({ verb: "reject", text: "" })}>
                 Return to draft
               </Button>
             )}
-            {actions.includes("withdraw") && can(profile, "ACTIVATE_PRODUCT") && (
-              <Button variant="danger" icon={ShieldOff} onClick={() => setReason({ verb: "withdraw", text: "" })}>
+            {buttons.withdraw && can(profile, "ACTIVATE_PRODUCT") && (
+              <Button variant="danger" icon={ShieldOff} disabled={!buttons.withdraw.enabled} onClick={() => setReason({ verb: "withdraw", text: "" })}>
                 Withdraw from new business
               </Button>
             )}
@@ -329,6 +395,13 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
               Export signed package
             </Button>
           </div>
+          {["approve", "activate"].map((a) =>
+            buttons[a] && !buttons[a].enabled && !madeByMe && can(profile, "ACTIVATE_PRODUCT") ? (
+              <p key={a} className="ws-hint" data-testid={"blocked-" + a}>
+                {(a === "approve" ? "Approve" : "Activate") + " is not available: " + blockedReason(buttons, a)}
+              </p>
+            ) : null,
+          )}
           {reason && (
             <div className="wf-reason">
               <textarea
@@ -356,13 +429,13 @@ export function ReleaseDrawer({ session, profile, notify, config, onClose, onCha
               </div>
             </div>
           )}
-          {actions.includes("rollback") && can(profile, "UPDATE_PRODUCT") && (versions.data || []).length > 1 && (
+          {actions.includes("rollback") && can(profile, "UPDATE_PRODUCT") && contentVersions(versions.data).length > 1 && (
             <div className="detail-actions">
               <select aria-label="Version to roll back to" value={rollbackTo} onChange={(e) => setRollbackTo(e.target.value)}>
                 <option value="">Roll back to version…</option>
-                {(versions.data || []).map((v) => (
+                {contentVersions(versions.data).map((v) => (
                   <option key={v.version} value={v.version}>
-                    v{v.version} · {v.status} · {v.savedBy} · {when(v.savedAt)}
+                    {versionLabel(v.version)} · {v.statuses.join(" → ")} · {v.savedBy} · {when(v.savedAt)}
                   </option>
                 ))}
               </select>

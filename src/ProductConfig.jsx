@@ -24,7 +24,15 @@ import { StepReveal, BorderBeam } from "./ui/animated";
 import { can } from "./ui/workspace";
 import { request } from "./api";
 import { ConfigStatus, ImportPackageButton, ReleaseDrawer } from "./configuration/ProductRelease";
-import { CURRENCY } from "./data";
+import { CURRENCY, todayIso } from "./data";
+import {
+  configPayload,
+  coverBasisError,
+  defaultEffectiveDate,
+  effectiveDateError,
+  rateTableChoices,
+  versionLabel,
+} from "./configuration/release";
 
 const base = {
   name: "",
@@ -32,7 +40,8 @@ const base = {
   domain: "Individual Life",
   currency: CURRENCY,
   description: "",
-  effective: "2026-10-01",
+  // NS-06: set when a new configuration is started, from today's business date (see start()).
+  effective: "",
   minAge: 18,
   maxAge: 65,
   waiting: 3,
@@ -83,6 +92,20 @@ export default function ProductConfig({ session, products = [], profile, records
   // The typed rule catalogue (NS-SH02-001/005): type, unit, range or values, and the owner of each rule.
   const [ruleCatalog, setRuleCatalog] = useState([]);
   const [releasing, setReleasing] = useState(null);
+  // NS-07: the rate tables, each with its product, plan and the cover its published rates were priced for.
+  const [rateTables, setRateTables] = useState([]);
+  // NS-06: the effective date as opened, so an unchanged older date of a saved configuration is not refused.
+  const [openedEffective, setOpenedEffective] = useState(null);
+  useEffect(() => {
+    if (!session) return;
+    let live = true;
+    request(session, "/portfolio/product-rate-tables")
+      .then((r) => live && setRateTables(r.data || []))
+      .catch(() => live && setRateTables([]));
+    return () => {
+      live = false;
+    };
+  }, [session]);
   useEffect(() => {
     if (!session) return;
     let live = true;
@@ -144,11 +167,13 @@ export default function ProductConfig({ session, products = [], profile, records
           }
         : {
             ...base,
+            effective: defaultEffectiveDate(),
             benefits: [...base.benefits],
             channels: [...base.channels],
             rules: {},
           },
     );
+    setOpenedEffective(record && !copy ? record.effective : null);
     setStep(0);
     setErrors({});
     setCancelConfirm(false);
@@ -173,7 +198,8 @@ export default function ProductConfig({ session, products = [], profile, records
         e.code = "Use 2–20 uppercase letters, numbers, or hyphens.";
       if (records.some((p) => p.code === editing.code && p.id !== editing.id))
         e.code = "This code is already in use. Choose a unique code.";
-      if (!editing.effective) e.effective = "Choose an effective date.";
+      const dateError = effectiveDateError(editing.effective, { previous: openedEffective });
+      if (dateError) e.effective = dateError;
     }
     if (all || part === 1) {
       if (!editing.benefits.length) e.benefits = "Select at least one benefit.";
@@ -198,6 +224,14 @@ export default function ProductConfig({ session, products = [], profile, records
     if (all || part === 2) {
       if (!(Number(editing.premium) > 0))
         e.premium = "Enter a premium greater than zero.";
+      if (editing.rateTableRef) {
+        const own = rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan);
+        const chosen = own.find((t) => t.ref === editing.rateTableRef);
+        if (!chosen && rateTables.length)
+          e.rateTableRef = editing.rateTableRef + " is not a rate table of " + (editing.catalogueProduct || editing.name) + " – " + (editing.plan || "Standard") + ".";
+        const basis = coverBasisError(chosen, editing.cover);
+        if (basis) e.cover = basis;
+      }
       if (
         editing.grace === "" ||
         Number(editing.grace) < 0 ||
@@ -221,12 +255,8 @@ export default function ProductConfig({ session, products = [], profile, records
         return;
       }
     } else if (!validate(3, true)) return;
-    const draft = {
-      ...editing,
-      name: editing.name.trim(),
-      status,
-      version: editing.id ? (editing.version || 1) + 1 : 1,
-    };
+    // NS-08: the server owns the version; the save names the version it was made on (expectedVersion).
+    const draft = configPayload(editing, status);
     let saved;
     try {
       saved = onSaveRecord ? await onSaveRecord(draft) : { ...draft, id: editing.id || "CFG-NEW" };
@@ -401,7 +431,7 @@ export default function ProductConfig({ session, products = [], profile, records
                       </div>
                     </td>
                     <td>{p.benefits.length} configured</td>
-                    <td>v{p.version}.0</td>
+                    <td>{versionLabel(p.version)}</td>
                     <td>
                       <Status value={p.status} />
                     </td>
@@ -624,6 +654,7 @@ export default function ProductConfig({ session, products = [], profile, records
                     <input
                       className="input"
                       type="date"
+                      min={openedEffective && openedEffective < todayIso() ? undefined : todayIso()}
                       value={editing.effective}
                       onChange={(e) => update("effective", e.target.value)}
                     />
@@ -894,14 +925,32 @@ export default function ProductConfig({ session, products = [], profile, records
                       </Field>
                     );
                   })}
-                  <Field label="Rate table (optional)" hint="A rate table of this product's plan, e.g. RT-00001. Empty: the flat premium above.">
-                    <input
-                      className="input"
-                      value={editing.rateTableRef}
-                      maxLength={20}
-                      placeholder="RT-00001"
-                      onChange={(e) => update("rateTableRef", e.target.value.toUpperCase())}
-                    />
+                  <Field
+                    label="Rate table (optional)"
+                    hint={
+                      "Only the rate tables of " +
+                      (editing.catalogueProduct || editing.name || "this product") +
+                      " – " +
+                      (editing.plan || "Standard") +
+                      ". None: the flat premium above."
+                    }
+                  >
+                    <Select
+                      className="select"
+                      value={editing.rateTableRef || "FLAT"}
+                      onChange={(e) => update("rateTableRef", e.target.value === "FLAT" ? "" : e.target.value)}
+                    >
+                      <option value="FLAT">None · flat premium</option>
+                      {rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan).map((t) => (
+                        <option key={t.ref} value={t.ref}>
+                          {t.ref + " · " + t.title + (t.coverBasis?.length ? " · priced for " + t.coverBasis.map((b) => amount(b)).join(" / ") : "") + (t.version ? "" : " · no published version")}
+                        </option>
+                      ))}
+                      {editing.rateTableRef &&
+                        !rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan).some((t) => t.ref === editing.rateTableRef) && (
+                          <option value={editing.rateTableRef}>{editing.rateTableRef + " · not a rate table of this plan"}</option>
+                        )}
+                    </Select>
                   </Field>
                 </div>
               </div>
@@ -925,9 +974,8 @@ export default function ProductConfig({ session, products = [], profile, records
                     [
                       "Code & version",
                       editing.code +
-                        " · v" +
-                        (editing.id ? (editing.version || 1) + 1 : 1) +
-                        ".0",
+                        " · " +
+                        (editing.id ? versionLabel(editing.version) + " (a content change saves the next version)" : versionLabel(1)),
                     ],
                     ["Business line", editing.domain],
                     ["Effective date", editing.effective],
