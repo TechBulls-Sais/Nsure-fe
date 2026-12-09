@@ -541,3 +541,52 @@
   cursor: pointer;
   margin-bottom: 8px;
 }
+
+/* NS-10: the written notice a re-rate rests on, and any notice exception. */
+.rt-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  font-size: 13px;
+}
+.rt-notice > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.rt-notice strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.rt-notice p {
+  margin: 2px 0 0;
+  line-height: 1.5;
+}
+.rt-exception {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid light-dark(#ead6a9, oklch(0.365 0.038 87));
+  background: light-dark(#fff8e4, oklch(0.2 0.022 86));
+}
+.rt-exception.approved {
+  border-color: light-dark(#cfe3c4, oklch(0.36 0.03 140));
+  background: light-dark(#f1f8ec, oklch(0.205 0.015 140));
+}
+.rt-exception.rejected {
+  border-color: light-dark(#f0cfcf, oklch(0.355 0.03 18));
+  background: light-dark(#fdf3f2, oklch(0.201 0.008 24));
+}
+.rt-notice-line {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+/* NS-09: the age-band grid of a new table. */
+.rt-create-grid .input {
+  min-width: 72px;
+}
+.rt-create-grid th .input {
+  font-weight: 400;
+}
