@@ -9,12 +9,15 @@ import {
   GitCompare,
   History,
   Info,
+  Mail,
   Percent,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   TriangleAlert,
   Upload,
@@ -23,7 +26,20 @@ import {
 import { fetchFile, request } from "./api";
 import { Button, Dialog, Field, can, when } from "./ui/workspace";
 import "./rate-tables.css";
-import { CURRENCY } from "./data";
+import { CURRENCY, todayIso } from "./data";
+import {
+  NOTICE_CHANNELS,
+  approveBody,
+  createPayload,
+  createProblems,
+  creatablePlans,
+  earliestEffective,
+  effectiveError,
+  listStatus,
+  noticeError,
+  versionButtons,
+  workflowHint,
+} from "./rating/rateWorkflow.js";
 
 // Rate tables in the demo server's format (docs/spec/03 §3, 11 §4): a table per product plan,
 // versions, and a grid of age bands down by life types across, priced per month.
@@ -51,10 +67,8 @@ const day = (value) =>
         year: "numeric",
       })
     : "";
-const today = () => {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-};
+// The insurer's business date (Africa/Gaborone), as the server counts notice and effective dates.
+const today = () => todayIso();
 
 // Status words and pill colours for each version state.
 const STATUS = {
@@ -166,6 +180,8 @@ export default function RateTables({ session, notify, profile }) {
   const [tables, setTables] = useState(null);
   const [error, setError] = useState("");
   const [openRef, setOpenRef] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const canCreate = can(profile, "CREATE_RATE_TABLE");
 
   const load = () =>
     request(session, "/admin/rate-tables")
@@ -204,7 +220,29 @@ export default function RateTables({ session, notify, profile }) {
             approved by a second person and only then published.
           </p>
         </div>
+        {canCreate && (
+          <div className="heading-actions">
+            <Button icon={Plus} onClick={() => setCreating(true)}>
+              New rate table
+            </Button>
+          </div>
+        )}
       </div>
+      {creating && (
+        <CreateTableDialog
+          session={session}
+          tables={tables || []}
+          onClose={() => setCreating(false)}
+          onCreated={(data) => {
+            setCreating(false);
+            notify(
+              data.ref + " is created with draft v1 for " + data.title + ". It is not live: submit it for approval.",
+              "success",
+            );
+            setOpenRef(data.ref);
+          }}
+        />
+      )}
       <section className="panel">
         <div className="panel-header">
           <div>
@@ -253,8 +291,8 @@ export default function RateTables({ session, notify, profile }) {
                     {t.coverUnit ? " / " + t.coverUnit : ""}
                   </td>
                   <td>
-                    <span className={"rt-status " + (t.active && t.version ? "live" : "off")}>
-                      {t.version || "None published"} {t.version ? (t.active ? "· Published" : "· Inactive") : ""}
+                    <span className={"rt-status " + (t.active && t.version ? "live" : t.version ? "off" : "draft")}>
+                      {listStatus(t)}
                     </span>
                   </td>
                   <td className="muted">{t.validFrom}</td>
@@ -279,7 +317,9 @@ export default function RateTables({ session, notify, profile }) {
             </tbody>
           </table>
           {tables && !tables.length && (
-            <p className="rt-empty">No plan is priced from a rate table yet.</p>
+            <p className="rt-empty">
+              No plan is priced from a rate table yet.{canCreate ? " Use New rate table to price a plan by age." : ""}
+            </p>
           )}
         </div>
       </section>
@@ -440,6 +480,8 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
   const problemCount = Object.values(problems).flat().length;
   const reopening = editingDraft && shown?.status === "REJECTED";
   const notLive = shown && shown.status !== "PUBLISHED";
+  const buttons = versionButtons(shown, { can: (code) => can(profile, code), username: profile?.username });
+  const hint = workflowHint(buttons);
 
   if (!table)
     return (
@@ -657,28 +699,60 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
 
       {shown && (
         <div className="rt-workflow">
-          {shown.status === "DRAFT" && canWrite && (
+          {/* NS-11: each button is the server's answer for this user; a blocked one says why. */}
+          {buttons.submit && (
             <Button
               icon={Send}
               busy={busy === "submit"}
-              disabled={dirty || Boolean(busy)}
-              title={dirty ? "Save your changes before submitting" : undefined}
+              disabled={dirty || Boolean(busy) || !buttons.submit.enabled}
+              title={dirty ? "Save your changes before submitting" : buttons.submit.reason || undefined}
               onClick={submit}
             >
               Submit for approval
             </Button>
           )}
-          {shown.status === "PENDING_APPROVAL" && canPublish && (
-            <>
-              <Button icon={Check} disabled={Boolean(busy)} onClick={() => setDialog("approve")}>
-                Approve…
-              </Button>
-              <Button variant="secondary" icon={X} disabled={Boolean(busy)} onClick={() => setDialog("reject")}>
-                Reject…
-              </Button>
-            </>
+          {buttons.recordNotice?.enabled && (
+            <Button variant="secondary" icon={Mail} disabled={Boolean(busy)} onClick={() => setDialog("notice")}>
+              Record written notice…
+            </Button>
           )}
-          {shown.status === "SCHEDULED" && canPublish && (
+          {buttons.requestNoticeException?.enabled && (
+            <Button
+              variant="secondary"
+              icon={ShieldAlert}
+              disabled={Boolean(busy)}
+              onClick={() => setDialog("requestException")}
+            >
+              Request notice exception…
+            </Button>
+          )}
+          {buttons.decideNoticeException && (
+            <Button
+              variant="secondary"
+              icon={ShieldCheck}
+              disabled={Boolean(busy) || !buttons.decideNoticeException.enabled}
+              title={buttons.decideNoticeException.reason || undefined}
+              onClick={() => setDialog("decideException")}
+            >
+              Decide notice exception…
+            </Button>
+          )}
+          {buttons.approve && (
+            <Button
+              icon={Check}
+              disabled={Boolean(busy) || !buttons.approve.enabled}
+              title={buttons.approve.reason || undefined}
+              onClick={() => setDialog("approve")}
+            >
+              Approve…
+            </Button>
+          )}
+          {buttons.reject?.enabled && (
+            <Button variant="secondary" icon={X} disabled={Boolean(busy)} onClick={() => setDialog("reject")}>
+              Reject…
+            </Button>
+          )}
+          {buttons.cancel?.enabled && (
             <Button variant="secondary" icon={Ban} disabled={Boolean(busy)} onClick={() => setDialog("cancel")}>
               Cancel scheduled version…
             </Button>
@@ -688,13 +762,16 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
               Compare with live ({live.label})
             </Button>
           )}
-          {shown.status === "PENDING_APPROVAL" && !canPublish && (
+          {hint && <span className="rt-workflow-note">{hint}</span>}
+          {!hint && shown.status === "PENDING_APPROVAL" && !buttons.approve && (
             <span className="rt-workflow-note">
               Waiting for someone with publishing rights to approve or reject it.
             </span>
           )}
         </div>
       )}
+
+      {shown?.reRate && <NoticePanel version={shown} />}
 
       <div className="rt-layout">
         <div className="rt-main">
@@ -922,6 +999,59 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
         </aside>
       </div>
 
+      {dialog === "notice" && shown && (
+        <NoticeDialog
+          version={shown}
+          busy={busy === "notice"}
+          onClose={() => setDialog(null)}
+          onRecord={async (body) => {
+            const failed = await step("notice", body, (data) => {
+              const v = data.versions.find((x) => x.versionNo === shown.versionNo);
+              return (
+                "Notice " + (v?.notice?.evidenceRef || "") + " is recorded for " + shown.label +
+                (v?.earliestEffectiveFrom ? ". It can take effect from " + day(v.earliestEffectiveFrom) + "." : ".")
+              );
+            });
+            if (!failed) setDialog(null);
+            return failed;
+          }}
+        />
+      )}
+      {dialog === "requestException" && shown && (
+        <ReasonDialog
+          title={"Request a notice exception for " + shown.label + "?"}
+          description="Compliance decides it. Until it is approved, the version can only take effect after the full notice period."
+          label="Why can the full notice period not be given?"
+          confirmLabel="Request exception"
+          busy={busy === "notice-exception"}
+          onClose={() => setDialog(null)}
+          onConfirm={async (reason) => {
+            const failed = await step(
+              "notice-exception",
+              { reason },
+              "The notice exception for " + shown.label + " is requested. Compliance decides it.",
+            );
+            if (!failed) setDialog(null);
+            return failed;
+          }}
+        />
+      )}
+      {dialog === "decideException" && shown?.noticeException && (
+        <DecideExceptionDialog
+          version={shown}
+          busy={busy === "notice-exception/decision"}
+          onClose={() => setDialog(null)}
+          onDecide={async (approve, note) => {
+            const failed = await step(
+              "notice-exception/decision",
+              { approve, note },
+              "The notice exception for " + shown.label + " is " + (approve ? "approved" : "rejected") + ".",
+            );
+            if (!failed) setDialog(null);
+            return failed;
+          }}
+        />
+      )}
       {dialog === "approve" && shown && (
         <ApproveDialog
           version={shown}
@@ -1181,22 +1311,25 @@ function ImpactPanel({ session, reference, version, dirty }) {
   );
 }
 
-/** PENDING_APPROVAL → SCHEDULED (future date) or PUBLISHED (today), with the notice rule and four-eyes. */
+/**
+ * PENDING_APPROVAL → SCHEDULED (future date) or PUBLISHED (today). NS-10: there is no notice date to type here; a
+ * re-rate relies on the notice recorded on the version, so the earliest date is the server's. An override reason is
+ * only for an author holding the break-glass permission.
+ */
 function ApproveDialog({ version, live, profile, busy, onClose, onApprove }) {
-  const [effectiveFrom, setEffectiveFrom] = useState(today());
-  const [noticeIssuedAt, setNoticeIssuedAt] = useState("");
+  const earliest = earliestEffective(version, today());
+  const [effectiveFrom, setEffectiveFrom] = useState(earliest || today());
   const [overrideReason, setOverrideReason] = useState("");
   const [error, setError] = useState(null);
+  const username = String(profile?.username || "").toLowerCase();
   const ownVersion =
-    Boolean(profile?.username) && String(version.createdBy || "").toLowerCase() === profile.username.toLowerCase();
-  const needsNotice = error?.status === 409;
+    Boolean(username) &&
+    [version.createdBy, version.submittedBy].some((who) => String(who || "").toLowerCase() === username);
+  const breakGlass = ownVersion && can(profile, "PUBLISH_OWN_RATE_TABLE");
+  const problem = effectiveError(effectiveFrom, version, today());
   const approve = async () => {
     setError(null);
-    const failed = await onApprove({
-      effectiveFrom: effectiveFrom || undefined,
-      noticeIssuedAt: noticeIssuedAt || undefined,
-      overrideReason: overrideReason.trim() || undefined,
-    });
+    const failed = await onApprove(approveBody({ effectiveFrom, overrideReason, breakGlass }));
     if (failed) setError(failed);
   };
   const scheduled = effectiveFrom && effectiveFrom > today();
@@ -1215,60 +1348,464 @@ function ApproveDialog({ version, live, profile, busy, onClose, onApprove }) {
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button icon={Check} busy={busy} onClick={approve}>
+          <Button
+            icon={Check}
+            busy={busy}
+            disabled={Boolean(problem) || (breakGlass && !overrideReason.trim())}
+            onClick={approve}
+          >
             {scheduled ? "Approve and schedule" : "Approve and publish"}
           </Button>
         </>
       }
     >
       <div className="rt-dialog-grid">
-        <Field label="Effective from" hint="Today publishes now; a later date schedules it.">
+        <Field
+          label="Effective from"
+          hint={
+            version.reRate
+              ? earliest
+                ? "A re-rate takes effect no earlier than " + day(earliest) + " (" + (version.noticeDays ?? 90) +
+                  " days after the recorded notice" + (version.noticeException?.status === "APPROVED" ? ", or now with the approved exception" : "") + ")."
+                : "Record the written notice first; the date then follows from it."
+              : "Today publishes now; a later date schedules it."
+          }
+        >
           <input
             className="input"
             type="date"
-            min={today()}
+            min={earliest || today()}
             value={effectiveFrom}
             onChange={(e) => setEffectiveFrom(e.target.value)}
           />
         </Field>
-        <Field
-          label="Written notice issued on"
-          hint={live ? "A re-rate needs written notice to policyholders before it takes effect." : "Not needed: there is no live version to re-rate."}
-        >
-          <input
-            className={"input" + (needsNotice ? " rt-attention" : "")}
-            type="date"
-            value={noticeIssuedAt}
-            onChange={(e) => setNoticeIssuedAt(e.target.value)}
-          />
-        </Field>
-        <Field
-          label="Override reason (optional)"
-          full
-          hint={
-            ownVersion
-              ? "You authored this version. With four-eyes on, a second approver must publish it, unless you hold the break-glass permission and give a reason here."
-              : "Needed only to publish a re-rate without enough notice. It is recorded on the version."
-          }
-        >
-          <textarea
-            className={"textarea" + (needsNotice ? " rt-attention" : "")}
-            rows={3}
-            maxLength={450}
-            value={overrideReason}
-            onChange={(e) => setOverrideReason(e.target.value)}
-          />
-        </Field>
+        {version.reRate && (
+          <Field label="Written notice" hint="Recorded on the version with its evidence. It cannot be changed here.">
+            <p className="rt-notice-line">
+              {version.notice
+                ? version.notice.evidenceRef + " · " + version.notice.channel.toLowerCase() + " · issued " + day(version.notice.issuedOn)
+                : "No notice recorded"}
+            </p>
+          </Field>
+        )}
+        {breakGlass && (
+          <Field
+            label="Break-glass reason"
+            full
+            hint="You authored or submitted this version. Your break-glass permission lets you publish it with a reason, which is recorded on the version."
+          >
+            <textarea
+              className="textarea"
+              rows={3}
+              maxLength={450}
+              value={overrideReason}
+              onChange={(e) => setOverrideReason(e.target.value)}
+            />
+          </Field>
+        )}
       </div>
-      {ownVersion && !error && (
+      {!live && <p className="rt-note">This is the table's first version: no notice is needed.</p>}
+      {problem && !error && (
         <p className="rt-note">
-          <TriangleAlert size={14} aria-hidden="true" /> You authored this version.
+          <TriangleAlert size={14} aria-hidden="true" /> {problem}
         </p>
       )}
       {error && (
         <p className="rt-error rt-dialog-error" role="alert">
           {error.message}
-          {needsNotice && "\nEnter the date the notice was issued (or a later effective date), or give an override reason."}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+/** NS-10: the notice a re-rate rests on, and any exception, as the server recorded them. */
+function NoticePanel({ version: v }) {
+  const exception = v.noticeException;
+  return (
+    <section className="panel rt-notice" aria-label="Written notice">
+      <div>
+        <strong>
+          <Mail size={15} aria-hidden="true" /> Written notice to policyholders
+        </strong>
+        {v.notice ? (
+          <p>
+            {v.notice.evidenceRef} · {v.notice.channel.toLowerCase()} · issued {day(v.notice.issuedOn)} · recorded by{" "}
+            {v.notice.recordedBy} {when(v.notice.recordedAt)}
+          </p>
+        ) : (
+          <p>
+            Not recorded yet. A re-rate needs {v.noticeDays ?? 90} days' written notice, counted from the notice's issue
+            date, which cannot be earlier than the day these rates were written ({day(v.contentAt)}).
+          </p>
+        )}
+        {v.earliestEffectiveFrom && ["DRAFT", "REJECTED", "PENDING_APPROVAL"].includes(v.status) && (
+          <p className="muted">Earliest effective date: {day(v.earliestEffectiveFrom)}.</p>
+        )}
+      </div>
+      {exception && (
+        <div className={"rt-exception " + exception.status.toLowerCase()}>
+          <strong>
+            <ShieldAlert size={15} aria-hidden="true" /> Notice exception #{exception.id} ·{" "}
+            {exception.status.toLowerCase()}
+          </strong>
+          <p>
+            Requested by {exception.requestedBy}: {exception.reason}
+          </p>
+          {exception.decidedBy && (
+            <p>
+              Decided by {exception.decidedBy}
+              {exception.decisionNote ? ": " + exception.decisionNote : ""}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** NS-10: records the notice sent, with its evidence reference. The server stamps who recorded it and when. */
+function NoticeDialog({ version, busy, onClose, onRecord }) {
+  const [form, setForm] = useState({ evidenceRef: "", channel: "LETTER", issuedOn: today() });
+  const [error, setError] = useState(null);
+  const problem = noticeError(form, version, today());
+  const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
+  return (
+    <Dialog
+      title={"Record written notice for " + version.label}
+      eyebrow="RE-RATE NOTICE"
+      description="The notice applies to these exact rates. It cannot be changed afterwards; if the rates change, record a new notice."
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            icon={Mail}
+            busy={busy}
+            disabled={Boolean(problem)}
+            onClick={async () => {
+              setError(null);
+              const failed = await onRecord({ ...form, evidenceRef: form.evidenceRef.trim() });
+              if (failed) setError(failed);
+            }}
+          >
+            Record notice
+          </Button>
+        </>
+      }
+    >
+      <div className="rt-dialog-grid">
+        <Field label="Evidence reference" hint="The letter, mailing batch or message reference of the notice sent.">
+          <input className="input" maxLength={60} value={form.evidenceRef} onChange={set("evidenceRef")} />
+        </Field>
+        <Field label="Sent by">
+          <select className="input" value={form.channel} onChange={set("channel")}>
+            {NOTICE_CHANNELS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Issued on" hint={"Not before " + day(version.contentAt) + " (when these rates were written), not after today."}>
+          <input
+            className="input"
+            type="date"
+            min={String(version.contentAt || "").slice(0, 10) || undefined}
+            max={today()}
+            value={form.issuedOn}
+            onChange={set("issuedOn")}
+          />
+        </Field>
+      </div>
+      {problem && form.evidenceRef && (
+        <p className="rt-note">
+          <TriangleAlert size={14} aria-hidden="true" /> {problem}
+        </p>
+      )}
+      {error && (
+        <p className="rt-error rt-dialog-error" role="alert">
+          {error.message}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+/** NS-10: Compliance approves or rejects someone else's notice exception, with a note. */
+function DecideExceptionDialog({ version, busy, onClose, onDecide }) {
+  const exception = version.noticeException;
+  const [note, setNote] = useState("");
+  const [error, setError] = useState(null);
+  const decide = async (approve) => {
+    setError(null);
+    const failed = await onDecide(approve, note.trim());
+    if (failed) setError(failed);
+  };
+  return (
+    <Dialog
+      title={"Notice exception #" + exception.id + " for " + version.label}
+      eyebrow="COMPLIANCE DECISION"
+      description={"Requested by " + exception.requestedBy + ": " + exception.reason}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Back
+          </Button>
+          <Button variant="danger" busy={busy} disabled={!note.trim()} onClick={() => decide(false)}>
+            Reject exception
+          </Button>
+          <Button icon={ShieldCheck} busy={busy} disabled={!note.trim()} onClick={() => decide(true)}>
+            Approve exception
+          </Button>
+        </>
+      }
+    >
+      <Field label="Reason for your decision" full hint="Recorded on the exception and in the audit trail.">
+        <textarea className="textarea" rows={3} maxLength={450} value={note} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+      {error && (
+        <p className="rt-error rt-dialog-error" role="alert">
+          {error.message}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+/**
+ * NS-09: a new rate table for a plan that has none, created with draft v1 (nothing is live until it is approved).
+ * The rates come as age bands by life type (the plan's lives) or as the canonical CSV.
+ */
+function CreateTableDialog({ session, tables, onClose, onCreated }) {
+  const [products, setProducts] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({
+    product: "",
+    plan: "",
+    coverBasis: "",
+    mode: "grid",
+    csv: "",
+    lifeTypes: [],
+    cover: {},
+    bands: [{ key: bandKey(), ageFrom: "18", ageTo: "39", premiums: {} }],
+  });
+  useEffect(() => {
+    request(session, "/portfolio/products")
+      .then(({ data }) => setProducts(data || []))
+      .catch((e) => setError(e.message));
+  }, []);
+  const plans = useMemo(() => creatablePlans(products, tables), [products, tables]);
+  const choice = plans.find((p) => p.product === form.product && p.plan === form.plan);
+  const main = "Main Insured";
+  const problems = createProblems(form, main);
+  const choose = (value) => {
+    const [product, plan] = value.split("\u0000");
+    const picked = plans.find((p) => p.product === product && p.plan === plan);
+    setForm((f) => ({
+      ...f,
+      product: product || "",
+      plan: plan || "",
+      coverBasis: picked ? String(picked.cover) : "",
+      lifeTypes: picked?.lives?.length ? picked.lives : [main],
+      cover: {},
+    }));
+  };
+  const setBand = (key, field, value) =>
+    setForm((f) => ({ ...f, bands: f.bands.map((b) => (b.key === key ? { ...b, [field]: value } : b)) }));
+  const setPremium = (key, type, value) =>
+    setForm((f) => ({
+      ...f,
+      bands: f.bands.map((b) => (b.key === key ? { ...b, premiums: { ...b.premiums, [type]: value } } : b)),
+    }));
+  const addBand = () =>
+    setForm((f) => {
+      const last = f.bands[f.bands.length - 1];
+      const from = last && last.ageTo !== "" ? Number(last.ageTo) + 1 : 18;
+      return { ...f, bands: [...f.bands, { key: bandKey(), ageFrom: String(from), ageTo: String(from + 4), premiums: {} }] };
+    });
+  const create = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const { data } = await request(session, "/admin/rate-tables", {
+        method: "POST",
+        body: createPayload(form, CURRENCY, main),
+      });
+      onCreated(data);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title="New rate table"
+      eyebrow="RATE TABLES"
+      description="For a plan without one. It is created with draft v1; nothing is live until a second person approves it."
+      size="lg"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button icon={Save} busy={busy} disabled={problems.length > 0} onClick={create}>
+            Create with draft v1
+          </Button>
+        </>
+      }
+    >
+      <div className="rt-dialog-grid">
+        <Field label="Product and plan" hint={products && !plans.length ? "Every plan already has a rate table." : undefined}>
+          <select
+            className="input"
+            value={form.product ? form.product + "\u0000" + form.plan : ""}
+            onChange={(e) => choose(e.target.value)}
+          >
+            <option value="">{products ? "Choose a plan…" : "Loading plans…"}</option>
+            {plans.map((p) => (
+              <option key={p.product + "/" + p.plan} value={p.product + "\u0000" + p.plan}>
+                {p.product} – {p.plan}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Currency" hint="The installation's currency.">
+          <input className="input" value={CURRENCY} readOnly />
+        </Field>
+        <Field label="Cover basis (main insured)" hint={choice ? "The plan sells " + pula(choice.cover) + " today." : undefined}>
+          <input
+            className="input"
+            inputMode="decimal"
+            value={form.coverBasis}
+            onChange={(e) => setForm((f) => ({ ...f, coverBasis: e.target.value }))}
+          />
+        </Field>
+        <Field label="Rates from">
+          <select className="input" value={form.mode} onChange={(e) => setForm((f) => ({ ...f, mode: e.target.value }))}>
+            <option value="grid">Age bands entered here</option>
+            <option value="csv">A rate file (CSV import)</option>
+          </select>
+        </Field>
+      </div>
+      {form.mode === "csv" ? (
+        <Field
+          label="Rate file"
+          full
+          hint="product_code,plan,life_type,age_from,age_to,cover_amount,monthly_premium. Every row must name this product and plan."
+        >
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                const text = await file.text();
+                setForm((f) => ({ ...f, csv: text }));
+              }
+            }}
+          />
+          <textarea
+            className="textarea"
+            rows={6}
+            value={form.csv}
+            onChange={(e) => setForm((f) => ({ ...f, csv: e.target.value }))}
+          />
+        </Field>
+      ) : (
+        form.product && (
+          <div className="table-wrap">
+            <table className="data-table rt-create-grid">
+              <thead>
+                <tr>
+                  <th>Age from</th>
+                  <th>Age to</th>
+                  {form.lifeTypes.map((type) => (
+                    <th key={type}>{type} / mo</th>
+                  ))}
+                  <th>
+                    <span className="sr-only">Remove</span>
+                  </th>
+                </tr>
+                <tr>
+                  <th colSpan={2} className="muted">
+                    Cover
+                  </th>
+                  {form.lifeTypes.map((type) => (
+                    <th key={type}>
+                      {type === main ? (
+                        <span className="muted">{form.coverBasis || "—"}</span>
+                      ) : (
+                        <input
+                          className="input"
+                          aria-label={type + " cover"}
+                          inputMode="decimal"
+                          value={form.cover[type] || ""}
+                          onChange={(e) => setForm((f) => ({ ...f, cover: { ...f.cover, [type]: e.target.value } }))}
+                        />
+                      )}
+                    </th>
+                  ))}
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {form.bands.map((band) => (
+                  <tr key={band.key}>
+                    <td>
+                      <input className="input" aria-label="Age from" inputMode="numeric" value={band.ageFrom} onChange={(e) => setBand(band.key, "ageFrom", e.target.value)} />
+                    </td>
+                    <td>
+                      <input className="input" aria-label="Age to" inputMode="numeric" value={band.ageTo} onChange={(e) => setBand(band.key, "ageTo", e.target.value)} />
+                    </td>
+                    {form.lifeTypes.map((type) => (
+                      <td key={type}>
+                        <input
+                          className="input"
+                          aria-label={type + " premium " + band.ageFrom + "–" + band.ageTo}
+                          inputMode="decimal"
+                          value={band.premiums[type] || ""}
+                          onChange={(e) => setPremium(band.key, type, e.target.value)}
+                        />
+                      </td>
+                    ))}
+                    <td>
+                      <button
+                        className="icon-btn"
+                        aria-label="Remove band"
+                        onClick={() => setForm((f) => ({ ...f, bands: f.bands.filter((b) => b.key !== band.key) }))}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <Button variant="secondary" icon={Plus} onClick={addBand}>
+              Add age band
+            </Button>
+          </div>
+        )
+      )}
+      {problems.length > 0 && form.product && (
+        <ul className="rt-issues">
+          {problems.slice(0, 5).map((p) => (
+            <li key={p}>
+              <TriangleAlert size={14} aria-hidden="true" /> {p}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p className="rt-error rt-dialog-error" role="alert">
+          {error}
         </p>
       )}
     </Dialog>
