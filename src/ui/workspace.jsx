@@ -467,7 +467,9 @@ export function Field({ label, children, full = false, hint, required = false })
 }
 
 /** A form laid out on the app's two-column field grid with a submit row. */
-export function FormGrid({ children, onSubmit, submitLabel = "Save", busy, error, extra }) {
+// submitBlocked: a reason the form may not be submitted yet (NS-31: an endorsement before a matching preview). The
+// button is disabled, the reason shows beside it and Enter does not submit either.
+export function FormGrid({ children, onSubmit, submitLabel = "Save", busy, error, extra, submitBlocked }) {
   // Pages often share one action between a list and its drawers. A form that opens while an earlier action's error
   // is still set does not show it: that error belongs to whatever failed before, not to this form. Once this form is
   // submitted the error is cleared and set again, so its own errors always show.
@@ -479,14 +481,15 @@ export function FormGrid({ children, onSubmit, submitLabel = "Save", busy, error
       className="ws-form"
       onSubmit={(e) => {
         e.preventDefault();
-        onSubmit();
+        if (!submitBlocked) onSubmit();
       }}
     >
       <div className="field-grid">{children}</div>
       <ErrorNote error={shown} />
       <div className="ws-form-actions">
+        {submitBlocked && <small className="ws-hint">{submitBlocked}</small>}
         {extra}
-        <Button type="submit" busy={busy}>
+        <Button type="submit" busy={busy} disabled={Boolean(busy || submitBlocked)} title={submitBlocked || undefined}>
           {submitLabel}
         </Button>
       </div>

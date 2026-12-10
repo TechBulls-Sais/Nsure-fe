@@ -22,32 +22,32 @@ import {
 import "./fit-tables.css";
 import { CURRENCY } from "./data";
 import { todayIso } from "./data";
+import {
+  END_STATUS,
+  RENEWAL_STATUS,
+  acceptanceProblem,
+  approvalPath,
+  comparisonRows,
+  confirmBlocker,
+  confirmBody,
+  coverChoices,
+  customAmountProblem,
+  endorsementBody as bodyOf,
+  receivedPreview,
+  renewalActions,
+  typeLabel,
+} from "./servicing/endorsements";
 
 // IL03 policy administration and IL04 family administration: previewed endorsements, dated insured lives,
 // contractual benefits the product defines, reinstatements and reasoned terminations.
+// Nsure 08: confirm only a matching, unexpired preview (NS-31); product-scoped cover changes (NS-29); the loading kept
+// and approvals shown (NS-30); individual renewals and the effective-date work queue (NS-27).
 
-const TYPE_LABEL = {
-  PAYER: "Change the payer",
-  OWNERSHIP: "Transfer ownership",
-  SUM_ASSURED: "Change the sum assured",
-  FREQUENCY: "Change premium frequency",
-  ADD_LIFE: "Add an insured life",
-  REMOVE_LIFE: "Remove an insured life",
-  REPLACE_LIFE: "Replace an insured life",
-  CONTACT: "Change contact details",
-};
 const ROUTE = {
   APPLY: ["Applies immediately", "green"],
   APPROVAL: ["Needs a second person's approval", "amber"],
   UNDERWRITING: ["Goes to underwriting", "amber"],
   IMPACT_REVIEW: ["Held for impact review", "red"],
-};
-const END_STATUS = {
-  APPLIED: ["Applied", "green"],
-  PENDING_APPROVAL: ["Awaiting approval", "amber"],
-  REFERRED_UNDERWRITING: ["With underwriting", "amber"],
-  IMPACT_REVIEW: ["Impact review", "red"],
-  REJECTED: ["Rejected", undefined],
 };
 const BEN_STATUS = { DUE: ["Due", "amber"], APPROVED: ["Approved", "blue"], PAID: ["Paid", "green"], DECLINED: ["Declined", undefined] };
 const BENEFIT = {
@@ -111,6 +111,8 @@ export default function PolicyServicing({ session, notify, profile }) {
           ["endorsements", "Endorsements"],
           ["benefits", "Benefits & reinstatements"],
           ["reviews", "Life reviews"],
+          ["renewals", "Renewals"],
+          ["due", "Effective-date work"],
           ["rules", "Product rules"],
         ]}
       />
@@ -120,6 +122,10 @@ export default function PolicyServicing({ session, notify, profile }) {
       )}
       {tab === "benefits" && <Benefits session={session} notify={notify} profile={profile} onChange={summary.reload} />}
       {tab === "reviews" && <Reviews session={session} notify={notify} profile={profile} onChange={summary.reload} />}
+      {tab === "renewals" && (
+        <Renewals session={session} notify={notify} profile={profile} onOpen={setOpen} onChange={summary.reload} />
+      )}
+      {tab === "due" && <DueWork session={session} notify={notify} profile={profile} onChange={summary.reload} />}
       {tab === "rules" && <Rules session={session} notify={notify} profile={profile} />}
       {open && (
         <PolicyDrawer
@@ -212,7 +218,7 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
         ...applied.map((e) => ({
           key: e.ref,
           from: e.effectiveDate,
-          change: (TYPE_LABEL[e.type] || e.type) + " · " + e.ref,
+          change: typeLabel(e.type) + " · " + e.ref,
           sumAssured: e.newSumAssured ?? e.oldSumAssured,
           premium: e.newPremium ?? e.oldPremium,
         })),
@@ -222,25 +228,46 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
   const approve = can(profile, "APPROVE_ENDORSEMENT");
   const inForce = p && ["Active", "Grace", "Active - No Cover", "Reinstatement Pending"].includes(p.contractStatus);
 
+  // NS-29: the cover choices and readable type names come from the policy's own product, loaded with the form.
+  const options = useResource(session, form?.kind === "endorsement" ? base + "/endorsement-options" : null, null);
+  const choices = coverChoices(options.data, p?.tier);
+  const label = (type) => typeLabel(type, options.data);
+
   const startEndorsement = (type, extra = {}) => {
     setPreview(null);
-    setForm({ kind: "endorsement", type, effectiveDate: today(), reason: "", ...extra });
-  };
-  const endorsementBody = () => {
-    const { kind, ...body } = form;
-    return body;
+    setForm({ kind: "endorsement", type, effectiveDate: today(), reason: "", coverMode: "plan", ...extra });
   };
   const runPreview = async () => {
-    const done = await action.run(() => request(session, base + "/endorsements/preview", { method: "POST", body: endorsementBody() }));
-    if (done) setPreview(done.data);
+    // NS-31: a failed preview leaves nothing to confirm; a passed one is bound to exactly what the form says now.
+    setPreview(null);
+    const done = await action.run(() => request(session, base + "/endorsements/preview", { method: "POST", body: bodyOf(form) }));
+    if (done) setPreview(receivedPreview(done.data, form));
   };
+  // NS-29 / NS-31: why Confirm is unavailable, or null when it may be pressed.
+  const endorsementBlocked =
+    form?.kind !== "endorsement"
+      ? null
+      : (form.type === "SUM_ASSURED" && form.coverMode === "custom" && customAmountProblem(form.amount, choices)) ||
+        confirmBlocker(preview, form);
   const submit = async () => {
     let done;
     if (form.kind === "endorsement") {
-      done = await action.run(
-        () => request(session, base + "/endorsements", { method: "POST", body: endorsementBody() }),
-        "Endorsement recorded",
+      if (endorsementBlocked) return;
+      done = await action.run(() =>
+        request(session, base + "/endorsements", { method: "POST", body: confirmBody(form, preview) }),
       );
+      if (done) {
+        const status = done.data?.status;
+        notify?.(
+          status && status !== "APPLIED"
+            ? (done.data.ref || "Endorsement") + " recorded: " + (END_STATUS[status]?.[0] || status).toLowerCase() + ". Nothing changes until then."
+            : "Endorsement applied",
+          "success",
+        );
+      } else {
+        // A refused confirmation (stale, expired or changed) needs a fresh preview.
+        setPreview(null);
+      }
     } else if (form.kind === "surrender") {
       done = await action.run(
         () => request(session, base + "/surrender", { method: "POST", body: { reason: form.reason } }),
@@ -620,7 +647,7 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
               empty="No endorsements"
               columns={[
                 { key: "ref", label: "Endorsement" },
-                { key: "type", label: "Change", render: (r) => TYPE_LABEL[r.type] || r.type },
+                { key: "type", label: "Change", render: (r) => typeLabel(r.type) },
                 { key: "effectiveDate", label: "Effective", render: (r) => r.effectiveDate + (r.backdated ? " (backdated)" : "") },
                 { key: "after", label: "Result" },
                 {
@@ -751,6 +778,7 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
             busy={action.busy}
             error={action.error}
             onSubmit={submit}
+            submitBlocked={endorsementBlocked}
             extra={
               form.kind === "endorsement" && (
                 <Button type="button" variant="secondary" busy={action.busy} onClick={runPreview}>
@@ -766,7 +794,13 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                     value={form.type}
                     onChange={(e) => {
                       setPreview(null);
-                      setForm({ kind: "endorsement", type: e.target.value, effectiveDate: form.effectiveDate, reason: form.reason });
+                      setForm({
+                        kind: "endorsement",
+                        type: e.target.value,
+                        effectiveDate: form.effectiveDate,
+                        reason: form.reason,
+                        coverMode: "plan",
+                      });
                     }}
                     disabled={Boolean(form.lifeId) && form.type !== "ADD_LIFE"}
                   >
@@ -774,7 +808,7 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                       .filter((t) => (form.lifeId ? t === form.type : !["REMOVE_LIFE", "REPLACE_LIFE"].includes(t)))
                       .map((t) => (
                         <option key={t} value={t}>
-                          {TYPE_LABEL[t] || t}
+                          {label(t)}
                         </option>
                       ))}
                   </select>
@@ -813,25 +847,98 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                     </select>
                   </Field>
                 )}
-                {form.type === "SUM_ASSURED" &&
-                  (p.tier ? (
-                    <Field label="New plan" full>
-                      <select value={form.tier || ""} onChange={set("tier")} required>
-                        <option value="">Choose a plan</option>
-                        {["Bronze", "Silver", "Gold"]
-                          .filter((t) => t !== p.tier)
-                          .map((t) => (
-                            <option key={t} value={t}>
-                              {t}
+                {form.type === "SUM_ASSURED" && (
+                  <>
+                    {options.loading && <small className="ws-hint full">Loading the product's cover options…</small>}
+                    <ErrorNote error={options.error} />
+                    {!options.loading && choices.none && (
+                      <small className="ws-hint full">
+                        {p.product} offers no other plan and no custom amount: the cover cannot be changed by endorsement.
+                      </small>
+                    )}
+                    {choices.plans.length > 0 && choices.custom && (
+                      <Field label="How" full>
+                        <select
+                          value={form.coverMode}
+                          onChange={(e) => {
+                            setPreview(null);
+                            setForm({ ...form, coverMode: e.target.value });
+                          }}
+                        >
+                          <option value="plan">Move to another {p.product} plan</option>
+                          <option value="custom">Set a custom sum assured</option>
+                        </select>
+                      </Field>
+                    )}
+                    {choices.plans.length > 0 && form.coverMode !== "custom" && (
+                      <Field label="New plan" full hint={"Only " + p.product + " plans are offered"}>
+                        <select
+                          value={form.tier || ""}
+                          onChange={(e) => {
+                            setPreview(null);
+                            setForm({ ...form, coverMode: "plan", tier: e.target.value });
+                          }}
+                          required
+                        >
+                          <option value="">Choose a plan</option>
+                          {choices.plans.map((plan) => (
+                            <option key={plan.name} value={plan.name}>
+                              {plan.name} · cover {pula(plan.coverAmount)}
                             </option>
                           ))}
-                      </select>
+                        </select>
+                      </Field>
+                    )}
+                    {choices.custom && (form.coverMode === "custom" || choices.plans.length === 0) && (
+                      <Field
+                        label={"New sum assured (" + CURRENCY + ")"}
+                        full
+                        hint={"From " + pula(choices.min) + " to " + pula(choices.max) + ", priced on the product's rates"}
+                      >
+                        <input
+                          type="number"
+                          min={choices.min ?? 1}
+                          max={choices.max ?? undefined}
+                          step="0.01"
+                          value={form.amount || ""}
+                          onChange={(e) => {
+                            setPreview(null);
+                            setForm({ ...form, coverMode: "custom", amount: e.target.value });
+                          }}
+                          required
+                        />
+                      </Field>
+                    )}
+                    {Number(options.data?.loadingPercent) > 0 && (
+                      <small className="ws-hint full">
+                        The {Number(options.data.loadingPercent)}% underwriting loading on this policy is kept on the new premium.
+                      </small>
+                    )}
+                  </>
+                )}
+                {form.type === "RIDER" && (
+                  <>
+                    <Field label="Rider code">
+                      <input value={form.riderCode || ""} maxLength={40} onChange={set("riderCode")} required />
                     </Field>
-                  ) : (
-                    <Field label={"New sum assured (" + CURRENCY + ")"} full>
-                      <input type="number" min="1" step="0.01" value={form.amount || ""} onChange={set("amount")} required />
+                    <Field label={"Monthly rider premium (" + CURRENCY + ")"}>
+                      <input type="number" min="0.01" step="0.01" value={form.monthlyPremium || ""} onChange={set("monthlyPremium")} required />
                     </Field>
-                  ))}
+                    <Field label={"Rider cover (" + CURRENCY + ")"} hint="Optional">
+                      <input type="number" min="0" step="0.01" value={form.coverAmount || ""} onChange={set("coverAmount")} />
+                    </Field>
+                  </>
+                )}
+                {form.type === "BENEFICIARY" && (
+                  <>
+                    <Field label="Beneficiary's full name">
+                      <input value={form.fullName || ""} onChange={set("fullName")} required />
+                    </Field>
+                    <Field label="Relationship to policyholder">
+                      <input value={form.relationship || ""} onChange={set("relationship")} required />
+                    </Field>
+                  </>
+                )}
                 {form.type === "FREQUENCY" && (
                   <Field label="Premium paid" full>
                     <select value={form.frequency || ""} onChange={set("frequency")} required>
@@ -897,11 +1004,29 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                         <strong>{preview.after}</strong>
                       </div>
                       <div>
+                        <small>Sum assured</small>
+                        <strong>
+                          {pula(preview.oldSumAssured)} → {pula(preview.newSumAssured)}
+                        </strong>
+                      </div>
+                      <div>
                         <small>Monthly premium</small>
                         <strong>
                           {pula(preview.oldPremium)} → {pula(preview.newPremium)}
                         </strong>
                       </div>
+                      {Number(preview.loadingPercent) > 0 && (
+                        <div>
+                          <small>Underwriting loading</small>
+                          <strong>{Number(preview.loadingPercent)}% kept</strong>
+                        </div>
+                      )}
+                      {preview.rateTableVersion && (
+                        <div>
+                          <small>Priced on</small>
+                          <strong>Rate table {preview.rateTableVersion}</strong>
+                        </div>
+                      )}
                       <div>
                         <small>Adjustment this period</small>
                         <strong>{signed(preview.premiumAdjustment)}</strong>
@@ -909,6 +1034,7 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                       <div>
                         <small>Commission effect (monthly)</small>
                         <strong>{signed(preview.commissionEffect)}</strong>
+                        {preview.commissionBasis && <small className="ws-hint">{preview.commissionBasis}</small>}
                       </div>
                       <div>
                         <small>Sum assured ceded</small>
@@ -924,6 +1050,15 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
                       </div>
                     </div>
                     {preview.holdReason && <small className="ws-hint">{preview.holdReason}</small>}
+                    <small className="ws-hint">{approvalPath(preview)}</small>
+                    {preview.previewRef && (
+                      <small className="ws-hint">
+                        Preview {preview.previewRef}
+                        {preview.validUntil
+                          ? " · valid until " + new Date(preview.validUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                          : ""}. Changing the form needs a new preview.
+                      </small>
+                    )}
                   </div>
                 )}
               </>
@@ -1015,12 +1150,14 @@ function Endorsements({ session, notify, profile, onOpen, onChange }) {
   const me = session?.username;
   const mayDecide = (r) =>
     r.requestedBy !== me &&
+    // NS-30: the underwriter who accepted the risk is not also the second approver.
+    r.underwrittenBy !== me &&
     (r.status === "REFERRED_UNDERWRITING" ? can(profile, "UNDERWRITE_APPLICATION") : can(profile, "APPROVE_ENDORSEMENT"));
   const decide = async (approve, note) => {
     const done = await action.run(
       () =>
         request(session, "/servicing/endorsements/" + deciding.ref + "/decision", { method: "POST", body: { approve, note } }),
-      approve ? "Endorsement approved and applied" : "Endorsement rejected",
+      approve ? "Decision saved: the endorsement moves to its next step" : "Endorsement rejected",
     );
     if (done) {
       setDeciding(null);
@@ -1037,6 +1174,7 @@ function Endorsements({ session, notify, profile, onOpen, onChange }) {
           <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="HELD">Held for review</option>
             <option value="">All</option>
+            <option value="SCHEDULED">Approved, waiting for their date</option>
             <option value="APPLIED">Applied</option>
             <option value="REJECTED">Rejected</option>
           </select>
@@ -1061,7 +1199,7 @@ function Endorsements({ session, notify, profile, onOpen, onChange }) {
               ),
             },
             { key: "customerName", label: "Policyholder" },
-            { key: "type", label: "Change", render: (r) => TYPE_LABEL[r.type] || r.type },
+            { key: "type", label: "Change", render: (r) => typeLabel(r.type) },
             { key: "effectiveDate", label: "Effective", render: (r) => r.effectiveDate + (r.backdated ? " (backdated)" : "") },
             { key: "after", label: "Result" },
             { key: "holdReason", label: "Held because", render: (r) => r.holdReason || "—" },
@@ -1086,13 +1224,305 @@ function Endorsements({ session, notify, profile, onOpen, onChange }) {
       {deciding && (
         <DecisionDrawer
           title={"Decide " + deciding.ref}
-          description={(TYPE_LABEL[deciding.type] || deciding.type) + " on " + deciding.policyRef + ": " + deciding.after}
-          approveLabel="Approve and apply"
+          description={typeLabel(deciding.type) + " on " + deciding.policyRef + ": " + deciding.after}
+          approveLabel={deciding.status === "REFERRED_UNDERWRITING" ? "Accept the risk (a second person then approves)" : "Approve"}
           busy={action.busy}
           error={action.error}
           onSubmit={decide}
           onClose={() => setDeciding(null)}
         />
+      )}
+    </>
+  );
+}
+
+// ── NS-27: individual renewals ──────────────────────────────────────────────────────────────────
+
+function Renewals({ session, notify, profile, onOpen, onChange }) {
+  const [status, setStatus] = useState("");
+  const rows = useResource(session, "/servicing/renewals" + (status ? "?status=" + status : ""), []);
+  const action = useAction(notify);
+  const [accepting, setAccepting] = useState(null);
+  const [deciding, setDeciding] = useState(null);
+  const [consent, setConsent] = useState({ consentEvidence: "", consentGivenOn: "" });
+  const me = session?.username;
+  const rights = { username: me, canManage: can(profile, "MANAGE_SERVICING"), canApprove: can(profile, "APPROVE_ENDORSEMENT") };
+  const done = () => {
+    rows.reload();
+    onChange();
+  };
+  const accept = async () => {
+    const ok = await action.run(
+      () =>
+        request(session, "/servicing/renewals/" + accepting.ref + "/acceptance", {
+          method: "POST",
+          body: { consentEvidence: consent.consentEvidence, consentGivenOn: consent.consentGivenOn || undefined },
+        }),
+      "Acceptance recorded: another person approves the renewal",
+    );
+    if (ok) {
+      setAccepting(null);
+      done();
+    }
+  };
+  const decide = async (approve, note) => {
+    const ok = await action.run(
+      () => request(session, "/servicing/renewals/" + deciding.ref + "/decision", { method: "POST", body: { approve, note } }),
+      approve ? "Renewal approved: it applies on its date" : "Renewal declined",
+    );
+    if (ok) {
+      setDeciding(null);
+      done();
+    }
+  };
+  const problem = accepting ? acceptanceProblem(consent, accepting, today()) : null;
+  return (
+    <>
+      <Panel
+        title="Renewals"
+        subtitle="Term policies are proposed for renewal before their term ends. The policyholder's acceptance is recorded, a second person approves, and the renewal applies on its date. Without valid consent the policy ends at its term."
+        action={
+          <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="">All</option>
+            {Object.entries(RENEWAL_STATUS).map(([code, [text]]) => (
+              <option key={code} value={code}>
+                {text}
+              </option>
+            ))}
+          </select>
+        }
+      >
+        <ErrorNote error={rows.error} />
+        <DataTable
+          rows={rows.data}
+          loading={rows.loading}
+          rowKey={(r) => r.ref}
+          empty="No renewals"
+          searchPlaceholder="Search renewals…"
+          columns={[
+            { key: "ref", label: "Renewal" },
+            {
+              key: "policyRef",
+              label: "Policy",
+              render: (r) => (
+                <button type="button" className="link-button" onClick={() => onOpen(r.policyRef)}>
+                  {r.policyRef}
+                </button>
+              ),
+            },
+            { key: "customerName", label: "Policyholder" },
+            { key: "plan", label: "Plan", render: (r) => (r.product || "") + (r.plan ? " " + r.plan : "") },
+            { key: "effectiveDate", label: "Renews on", render: (r) => r.effectiveDate + " · " + r.termYears + " yr to " + r.newCoverEnd },
+            {
+              key: "proposedPremium",
+              label: "Premium",
+              align: "right",
+              render: (r) => (
+                <span title={r.basis}>
+                  {pula(r.oldPremium)} → {pula(r.proposedPremium)}
+                  {Number(r.loadingPercent) > 0 ? " (incl. " + Number(r.loadingPercent) + "% loading)" : ""}
+                </span>
+              ),
+            },
+            {
+              key: "consent",
+              label: "Consent",
+              render: (r) => (r.consentGivenAt ? "Given · valid to " + r.consentExpiresOn : "—"),
+            },
+            { key: "status", label: "Status", render: (r) => badge(RENEWAL_STATUS, r.status) },
+            {
+              key: "act",
+              label: "",
+              render: (r) => {
+                const allowed = renewalActions(r, rights);
+                if (allowed.includes("accept"))
+                  return (
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setConsent({ consentEvidence: "", consentGivenOn: today() });
+                        setAccepting(r);
+                      }}
+                    >
+                      Record acceptance
+                    </Button>
+                  );
+                if (allowed.includes("approve"))
+                  return (
+                    <Button variant="secondary" icon={CheckCircle2} onClick={() => setDeciding(r)}>
+                      Decide
+                    </Button>
+                  );
+                if (r.status === "ACCEPTED" && r.consentRecordedBy === me) return <small className="ws-hint">Needs another person</small>;
+                return r.outcomeNote ? <small className="ws-hint">{r.outcomeNote}</small> : null;
+              },
+            },
+          ]}
+        />
+      </Panel>
+      {accepting && (
+        <Drawer
+          title={"Acceptance for " + accepting.ref}
+          description={accepting.policyRef + " renews on " + accepting.effectiveDate + " at " + pula(accepting.proposedPremium) + " a month. " + (accepting.basis || "")}
+          onClose={() => setAccepting(null)}
+        >
+          <FormGrid submitLabel="Record acceptance" busy={action.busy} error={action.error} onSubmit={accept} submitBlocked={problem}>
+            <Field label="How the policyholder accepted" full hint="Signed renewal form, recorded call reference…">
+              <textarea
+                rows={2}
+                value={consent.consentEvidence}
+                onChange={(e) => setConsent({ ...consent, consentEvidence: e.target.value })}
+                required
+              />
+            </Field>
+            <Field label="Accepted on" hint="Consent stays valid for a limited time; it must still be valid when the renewal applies">
+              <input
+                type="date"
+                max={today()}
+                value={consent.consentGivenOn}
+                onChange={(e) => setConsent({ ...consent, consentGivenOn: e.target.value })}
+              />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
+      {deciding && (
+        <DecisionDrawer
+          title={"Decide " + deciding.ref}
+          description={
+            deciding.policyRef + " renews on " + deciding.effectiveDate + " at " + pula(deciding.proposedPremium) + " a month. Accepted by the policyholder: " + (deciding.consentEvidence || "—")
+          }
+          approveLabel="Approve: apply on the renewal date"
+          busy={action.busy}
+          error={action.error}
+          onSubmit={decide}
+          onClose={() => setDeciding(null)}
+        />
+      )}
+    </>
+  );
+}
+
+// ── Nsure 08: effective-date work and its exception queue ──────────────────────────────────────
+
+const DUE_STATUS = {
+  DONE: ["Done", "green"],
+  FAILED: ["Failed: will retry", "amber"],
+  EXCEPTION: ["Exception: needs a person", "red"],
+  RESOLVED: ["Resolved", undefined],
+};
+const DUE_ACTION = {
+  RENEWAL_APPLY: "Apply a renewal",
+  RENEWAL_PROPOSE: "Propose a renewal",
+  ENDORSEMENT_APPLY: "Apply a scheduled endorsement",
+  GROUP_RENEWAL: "Apply a group renewal",
+};
+
+function DueWork({ session, notify, profile, onChange }) {
+  const [status, setStatus] = useState("OPEN");
+  const rows = useResource(session, "/servicing/due-work" + (status ? "?status=" + status : ""), []);
+  const action = useAction(notify);
+  const [acting, setActing] = useState(null);
+  const [note, setNote] = useState("");
+  const manage = can(profile, "MANAGE_SERVICING");
+  const runNow = async () => {
+    const ok = await action.run(() => request(session, "/servicing/due-work/run", { method: "POST" }));
+    if (ok) {
+      const r = ok.data || {};
+      notify?.(
+        "Business date " + r.businessDate + ": " + (r.done ?? 0) + " done, " + (r.skipped ?? 0) + " already done, " + (r.failed ?? 0) + " failed",
+        r.failed ? "error" : "success",
+      );
+      rows.reload();
+      onChange();
+    }
+  };
+  const act = async () => {
+    const ok = await action.run(
+      () => request(session, "/servicing/due-work/" + acting.row.id + "/action", { method: "POST", body: { action: acting.kind, note } }),
+      acting.kind === "RETRY" ? "Queued to run again" : "Marked resolved",
+    );
+    if (ok) {
+      setActing(null);
+      rows.reload();
+    }
+  };
+  return (
+    <>
+      <Panel
+        title="Effective-date work"
+        subtitle="Each day, on the insurer's business date, due renewals and scheduled endorsements are applied once each. Only approved, consented work applies; failures retry, then wait here for a person."
+        action={
+          <div className="ws-row-actions">
+            <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="OPEN">Needs attention</option>
+              <option value="">All</option>
+              <option value="DONE">Done</option>
+              <option value="RESOLVED">Resolved</option>
+            </select>
+            {manage && (
+              <Button icon={Play} busy={action.busy} onClick={runNow}>
+                Run due work now
+              </Button>
+            )}
+          </div>
+        }
+      >
+        <ErrorNote error={rows.error} />
+        <DataTable
+          rows={rows.data}
+          loading={rows.loading}
+          rowKey={(r) => r.id}
+          empty="Nothing here"
+          columns={[
+            { key: "businessDate", label: "Business date" },
+            { key: "action", label: "Work", render: (r) => DUE_ACTION[r.action] || typeLabel(r.action) },
+            { key: "subjectRef", label: "For" },
+            { key: "status", label: "Status", render: (r) => badge(DUE_STATUS, r.status) },
+            { key: "attempts", label: "Attempts", align: "right" },
+            { key: "outcome", label: "Outcome", render: (r) => r.outcome || "—" },
+            {
+              key: "next",
+              label: "Next attempt",
+              render: (r) => (r.status === "FAILED" && r.nextAttemptAt ? when(r.nextAttemptAt) : r.resolvedBy ? r.resolvedBy + " · " + when(r.resolvedAt) : "—"),
+            },
+            {
+              key: "act",
+              label: "",
+              render: (r) =>
+                manage &&
+                ["FAILED", "EXCEPTION"].includes(r.status) && (
+                  <span className="ws-row-actions">
+                    <Button variant="secondary" onClick={() => (setNote(""), setActing({ kind: "RETRY", row: r }))}>
+                      Retry
+                    </Button>
+                    <Button variant="secondary" onClick={() => (setNote(""), setActing({ kind: "RESOLVE", row: r }))}>
+                      Resolve
+                    </Button>
+                  </span>
+                ),
+            },
+          ]}
+        />
+      </Panel>
+      {acting && (
+        <Drawer
+          title={(acting.kind === "RETRY" ? "Retry " : "Resolve ") + (DUE_ACTION[acting.row.action] || acting.row.action).toLowerCase()}
+          description={acting.row.subjectRef + ": " + (acting.row.outcome || "")}
+          onClose={() => setActing(null)}
+        >
+          <FormGrid
+            submitLabel={acting.kind === "RETRY" ? "Run again on the next pass" : "Mark resolved"}
+            busy={action.busy}
+            error={action.error}
+            onSubmit={act}
+            submitBlocked={note.trim().length < 5 ? "Say what was done or why." : null}
+          >
+            <Field label="Note" full>
+              <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} required />
+            </Field>
+          </FormGrid>
+        </Drawer>
       )}
     </>
   );
