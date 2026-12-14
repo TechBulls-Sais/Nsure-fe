@@ -22,6 +22,7 @@ import { money, formatWhen } from "./data";
 import { useConfirm } from "./ui/overlay";
 import { can as holds } from "./ui/workspace";
 import { PayoutInstructions } from "./PayoutInstructions";
+import { PremiumConfirm } from "./payments/PremiumConfirm";
 import "./workflow.css";
 import "./access.css";
 import { todayIso } from "./data";
@@ -750,25 +751,6 @@ export function BeneficiaryForm({ onSave, busy }) {
   );
 }
 
-/** Choose a payment method and pay. `hint(method)` may add a line under the button (e.g. "you'll leave this page"). */
-export function PayForm({ label = "Pay now", onPay, busy, hint }) {
-  const [method, setMethod] = useState(PAYMENT_METHODS[0]);
-  const note = hint?.(method);
-  return (
-    <div className="wf-pay">
-      <select className="input" aria-label="Payment method" value={method} onChange={(e) => setMethod(e.target.value)}>
-        {PAYMENT_METHODS.map((m) => (
-          <option key={m}>{m}</option>
-        ))}
-      </select>
-      <Btn icon={Wallet} disabled={busy} onClick={() => onPay(method)}>
-        {label}
-      </Btn>
-      {note && <small className="muted small wf-pay-hint">{note}</small>}
-    </div>
-  );
-}
-
 /** A reason box with a confirm button; used wherever a rejection or cancellation must say why. */
 export function ReasonAction({ label, icon = X, placeholder, onConfirm, busy, variant = "secondary" }) {
   const [open, setOpen] = useState(false);
@@ -939,16 +921,27 @@ export function PolicyWorkflowPanel({ session, policy: p, canManage, onUpdated, 
                 : "Moves the next due date on by one premium period."}{" "}
             Premium {money(p.premium)}.
           </p>
+          {PAYABLE_STATES.includes(p.status) && (
+            <PremiumConfirm
+              session={session}
+              quotePath={"/portfolio/policies/" + p.id + "/payment-quote"}
+              exceptionPath={"/portfolio/policies/" + p.id + "/payment-exceptions"}
+              label="Review payment"
+              notify={notify}
+              refreshKey={p.status + "|" + p.nextPremiumDue}
+              onConfirm={async (body, idempotencyKey) => {
+                // NS-20: the confirmed amount, method, reference and period, with one key per confirmation.
+                const result = await request(session, "/portfolio/policies/" + p.id + "/payments", {
+                  method: "POST",
+                  body,
+                  idempotencyKey,
+                });
+                onUpdated(result.data);
+                notify("Payment " + body.reference + " recorded for " + p.id + ".", "success");
+              }}
+            />
+          )}
           <div className="detail-actions">
-            {PAYABLE_STATES.includes(p.status) && (
-              <PayForm
-                busy={busy}
-                label="Record payment"
-                onPay={(method) =>
-                  call("/payments", { method: "POST", body: { method } }, "Payment recorded for " + p.id + ".")
-                }
-              />
-            )}
             {CANCELLABLE_STATES.includes(p.status) && (
               <ReasonAction
                 label="Cancel policy"

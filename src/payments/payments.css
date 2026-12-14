@@ -1,0 +1,74 @@
+/* Nsure 07 (NS-20, NS-32): the premium confirmation, staff and portal. */
+.pc-block {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.pc-due {
+  margin: 0;
+}
+
+.pc-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.pc-lines {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 18px;
+  margin: 0;
+}
+
+.pc-lines > div {
+  display: contents;
+}
+
+.pc-lines dt {
+  color: light-dark(#5b6b63, oklch(0.75 0.01 150));
+}
+
+.pc-lines dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.pc-fields {
+  align-items: start;
+}
+
+.pc-blocked,
+.pc-warn {
+  margin-top: 0;
+}
+
+.pc-warn {
+  display: grid;
+  gap: 8px;
+  color: light-dark(#5a3d06, oklch(0.86 0.109 82));
+  background: light-dark(rgba(217, 160, 20, 0.1), oklch(0.6 0.12 85 / 0.1));
+  border-color: light-dark(rgba(180, 130, 10, 0.3), oklch(0.6 0.12 85 / 0.3));
+}
+
+.pc-warn p {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .pc-block .field-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pc-decide {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.pc-decide .input {
+  min-width: 180px;
+  width: auto;
+}
