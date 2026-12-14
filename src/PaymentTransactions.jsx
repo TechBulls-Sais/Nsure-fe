@@ -16,6 +16,7 @@ import {
 } from "./ui/workspace";
 import "./checkout.css";
 import { CURRENCY } from "./data";
+import { AdvanceExceptions } from "./payments/AdvanceExceptions";
 
 // Staff reconciliation of premium payments (spec 13, NFR-11): every provider transaction with how it settled, and the
 // raw gateway log behind it. Read-only; READ_PAYMENT (the Collections page's own code) opens it.
@@ -68,7 +69,7 @@ export function TransactionStatus({ status }) {
 
 const money = (tx) => (tx.currency && tx.currency !== CURRENCY ? tx.currency + " " + tx.amount : pula(tx.amount));
 
-export default function PaymentTransactions({ session }) {
+export default function PaymentTransactions({ session, notify }) {
   const list = useResource(session, "/payments/transactions", []);
   const [filter, setFilter] = useState("all");
   const [logFor, setLogFor] = useState(null);
@@ -143,6 +144,7 @@ export default function PaymentTransactions({ session }) {
   ];
   return (
     <>
+      <AdvanceExceptions session={session} notify={notify} />
       <Panel
         title="Payment transactions"
         subtitle="The latest 200 attempts to collect a premium, newest first: card checkouts, mobile money, EFT and premiums staff recorded. Read-only."

@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { request } from "./api";
 import { money } from "./data";
-import { PayForm, formatDate } from "./Workflow";
+import { formatDate } from "./Workflow";
+import { PremiumConfirm } from "./payments/PremiumConfirm";
 import "./checkout.css";
 
 // The customer's side of paying a premium (spec 01 BR-5/BR-6, spec 13 §8):
@@ -39,13 +40,15 @@ function replaceRoute(route) {
 }
 
 /**
- * Starts a card checkout: POST /checkout/{ref}/pay with the method only (the server prices it; never an amount).
+ * Starts a card checkout: POST /checkout/{ref}/pay with the method, or the {method, amount, periodStart} the customer
+ * confirmed (NS-32). The server prices it, checks a confirmed amount and period, and applies the advance limit.
  * A REDIRECT sends the browser to the provider's page; an IMMEDIATE answer goes straight to its result route.
  */
-export async function startCheckout(session, policyRef, method, navigate) {
+export async function startCheckout(session, policyRef, methodOrBody, navigate) {
+  const body = typeof methodOrBody === "string" ? { method: methodOrBody } : methodOrBody;
   const { data } = await request(session, "/checkout/" + encodeURIComponent(policyRef) + "/pay", {
     method: "POST",
-    body: { method },
+    body,
   });
   if (data.mode === "REDIRECT" && data.redirectUrl) {
     window.location.assign(data.redirectUrl);
@@ -275,9 +278,7 @@ export function PolicyPayment({
   notify,
   onNavigate,
 }) {
-  const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [error, setError] = useState("");
 
   if (firstPremium && !declared) {
     return (
@@ -292,31 +293,27 @@ export function PolicyPayment({
     );
   }
 
-  const pay = async (method) => {
-    setBusy(true);
-    setError("");
+  // NS-32: the customer confirms the amount, method and period first; the same Idempotency-Key is resent on a retry.
+  const confirm = async (body, idempotencyKey) => {
     try {
-      if (method === CARD) {
-        const outcome = await startCheckout(session, policy.id, method, onNavigate);
-        if (outcome === "redirect") {
-          setLeaving(true);
-          return;
-        }
-      } else {
-        const { data } = await request(session, "/portfolio/shop/policies/" + encodeURIComponent(policy.id) + "/pay", {
-          method: "POST",
-          body: { method },
-        });
-        onShop(data);
-        notify(done, "success");
+      if (body.method === CARD) {
+        const outcome = await startCheckout(session, policy.id, body, onNavigate);
+        if (outcome === "redirect") setLeaving(true);
+        return "leaving";
       }
+      const { data } = await request(session, "/portfolio/shop/policies/" + encodeURIComponent(policy.id) + "/pay", {
+        method: "POST",
+        body,
+        idempotencyKey,
+      });
+      onShop(data);
+      notify(done, "success");
+      return "paid";
     } catch (err) {
       // The server holds the declaration; if it has none for this purchase, ask for it again.
       if (/declaration and consent/i.test(err.message)) onDeclared?.(policy.id, false);
       if (err.status === 403) reloadLock?.();
-      setError(err.message);
-    } finally {
-      setBusy(false);
+      throw err;
     }
   };
 
@@ -336,21 +333,20 @@ export function PolicyPayment({
           <span className="nk-spinner" aria-hidden="true" /> Taking you to the secure payment page…
         </p>
       ) : (
-        <PayForm
-          busy={busy || Boolean(lock?.locked)}
+        <PremiumConfirm
+          session={session}
+          quotePath={"/portfolio/shop/policies/" + encodeURIComponent(policy.id) + "/payment-quote"}
           label={label}
-          onPay={pay}
-          hint={(method) =>
+          locked={Boolean(lock?.locked)}
+          notify={notify}
+          refreshKey={policy.status + "|" + policy.nextPremiumDue}
+          onConfirm={confirm}
+          methodHint={(method) =>
             method === CARD
               ? "You'll enter your card details on our payment provider's secure page, then come back here."
               : null
           }
         />
-      )}
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
       )}
     </div>
   );
