@@ -27,7 +27,6 @@ import {
   RENEWAL_STATUS,
   acceptanceProblem,
   approvalPath,
-  comparisonRows,
   confirmBlocker,
   confirmBody,
   coverChoices,
