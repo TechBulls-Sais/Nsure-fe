@@ -49,6 +49,8 @@ const Q_STATUS = {
   DECLINED: ["Declined", "red"],
   SUPERSEDED: ["Superseded", undefined],
 };
+import { SCHEME_EVENT_STATUS, needsActuary } from "./servicing/endorsements";
+
 const EVENT = { RENEWAL: "Renewal", SUSPENSION: "Suspension", CLOSURE: "Closure", TRANSFER: "Transfer", REACTIVATION: "Reactivation" };
 const badge = (map, key) => {
   const [label, tone] = map[key] || [key];
@@ -96,7 +98,7 @@ export default function GroupLife({ session, notify, profile }) {
         <Stat label="Schemes" value={(schemes.data || []).length} loading={schemes.loading} />
         <Stat
           label="Renewals and closures to decide"
-          value={(events.data || []).filter((e) => e.status === "PENDING").length}
+          value={(events.data || []).filter((e) => e.status === "PENDING" || e.status === "AWAITING_ACTUARIAL").length}
           tone="amber"
           loading={events.loading}
         />
@@ -1492,6 +1494,8 @@ function SchemeEvents({ session, notify, profile, resource, schemes, onChange })
   const submit = async () => {
     const { schemeRef, ...body } = form;
     if (body.eventType !== "TRANSFER") delete body.targetSchemeRef;
+    // NS-28: a renewal takes effect on the scheme anniversary, which the server sets; no date is sent.
+    if (body.eventType === "RENEWAL") delete body.effectiveDate;
     const done = await action.run(() => request(session, "/group-life/schemes/" + schemeRef + "/events", { method: "POST", body }), "Request raised for approval");
     if (done) {
       setForm(null);
@@ -1502,6 +1506,18 @@ function SchemeEvents({ session, notify, profile, resource, schemes, onChange })
     const done = await action.run(
       () => request(session, "/group-life/events/" + deciding.ref + "/decision", { method: "POST", body: { approve: deciding.approve, note: deciding.note } }),
       "Decision saved",
+    );
+    if (done) {
+      setDeciding(null);
+      onChange();
+    }
+  };
+  // NS-28: a material rate change needs an actuary's sign-off after approval, by someone other than the requester and
+  // the approver; only then is it scheduled for the anniversary.
+  const signOff = async () => {
+    const done = await action.run(
+      () => request(session, "/group-life/events/" + deciding.ref + "/actuarial-decision", { method: "POST", body: { approve: deciding.approve, note: deciding.note } }),
+      deciding.approve ? "Signed off: scheduled for the scheme anniversary" : "Rate change rejected",
     );
     if (done) {
       setDeciding(null);
@@ -1534,18 +1550,34 @@ function SchemeEvents({ session, notify, profile, resource, schemes, onChange })
             { key: "ref", label: "Request" },
             { key: "schemeRef", label: "Scheme", render: (r) => r.schemeRef + " · " + nameOf(r.schemeRef) },
             { key: "eventType", label: "Type", render: (r) => (EVENT[r.eventType] || r.eventType) + (r.targetSchemeRef ? " to " + r.targetSchemeRef : "") },
-            { key: "effectiveDate", label: "Effective" },
+            {
+              key: "effectiveDate",
+              label: "Effective",
+              render: (r) => r.effectiveDate + (r.eventType === "RENEWAL" ? " (anniversary)" : "") + (r.appliedAt ? " · applied " + when(r.appliedAt) : ""),
+            },
             { key: "impact", label: "Impact", render: (r) => r.impact[0] },
             {
               key: "status",
               label: "Status",
-              render: (r) => <Badge tone={r.status === "PENDING" ? "amber" : r.status === "APPROVED" ? "green" : undefined}>{r.status.charAt(0) + r.status.slice(1).toLowerCase()}</Badge>,
+              render: (r) => {
+                const [text, tone] = SCHEME_EVENT_STATUS[r.status] || [r.status.charAt(0) + r.status.slice(1).toLowerCase().replace(/_/g, " ")];
+                return <Badge tone={tone}>{text}</Badge>;
+              },
             },
             { key: "requestedBy", label: "Requested", render: (r) => r.requestedBy + " · " + when(r.requestedAt) },
             {
               key: "act",
               label: "",
               render: (r) =>
+                r.status === "AWAITING_ACTUARIAL" ? (
+                  can(profile, "PUBLISH_RATE_TABLE") && r.requestedBy !== me && r.decidedBy !== me ? (
+                    <Button variant="secondary" onClick={() => { action.setError(""); setDeciding({ ...r, actuarial: true, approve: true, note: "" }); }}>
+                      Actuarial sign-off
+                    </Button>
+                  ) : (
+                    <small className="ws-hint">Awaiting an actuary</small>
+                  )
+                ) :
                 r.status === "PENDING" &&
                 can(profile, "UNDERWRITE_MEMBER") &&
                 (r.requestedBy === me ? (
@@ -1581,9 +1613,21 @@ function SchemeEvents({ session, notify, profile, resource, schemes, onChange })
               </select>
             </Field>
             {form.eventType === "RENEWAL" ? (
-              <Field label="Rate change (%)">
-                <input type="number" step="0.01" value={form.rateChangePercent} onChange={(e) => setForm({ ...form, rateChangePercent: e.target.value })} onBlur={() => preview(form)} />
-              </Field>
+              <>
+                <Field
+                  label="Rate change (%)"
+                  hint={
+                    needsActuary(form.rateChangePercent, impact?.actuarialThresholdPercent ?? 25)
+                      ? "A change of " + (impact?.actuarialThresholdPercent ?? 25) + "% or more needs an actuary's sign-off after approval"
+                      : undefined
+                  }
+                >
+                  <input type="number" step="0.01" min="-90" max="90" value={form.rateChangePercent} onChange={(e) => setForm({ ...form, rateChangePercent: e.target.value })} onBlur={() => preview(form)} />
+                </Field>
+                <Field label="Takes effect" hint="Renewals take effect on the scheme anniversary, never mid-year">
+                  <input value={impact?.renewalDate ? impact.renewalDate + " (anniversary)" : "The scheme anniversary"} disabled />
+                </Field>
+              </>
             ) : (
               <Field label="Effective date" hint={form.eventType === "REACTIVATION" ? "First day back on cover" : "First day without cover on this scheme"}>
                 <input type="date" value={form.effectiveDate} onChange={(e) => preview({ ...form, effectiveDate: e.target.value })} required />
@@ -1624,14 +1668,17 @@ function SchemeEvents({ session, notify, profile, resource, schemes, onChange })
               ))}
             </ul>
           )}
-          <FormGrid submitLabel="Save decision" busy={action.busy} error={action.error} onSubmit={decide}>
-            <Field label="Decision" full>
+          <FormGrid submitLabel={deciding.actuarial ? "Save sign-off" : "Save decision"} busy={action.busy} error={action.error} onSubmit={deciding.actuarial ? signOff : decide}>
+            <Field label={deciding.actuarial ? "Actuarial decision" : "Decision"} full>
               <select value={deciding.approve ? "yes" : "no"} onChange={(e) => setDeciding({ ...deciding, approve: e.target.value === "yes" })}>
-                <option value="yes">Approve</option>
+                <option value="yes">{deciding.actuarial ? "Sign off: apply on the anniversary" : "Approve"}</option>
                 <option value="no">Reject</option>
               </select>
+              {!deciding.actuarial && deciding.actuarialSignOffRequired && (
+                <small className="ws-hint">A {Number(deciding.rateChangePercent)}% rate change: after approval an actuary signs it off before it is scheduled.</small>
+              )}
             </Field>
-            <Field label="Note" full>
+            <Field label={deciding.actuarial ? "Actuarial basis" : "Note"} full>
               <textarea value={deciding.note} onChange={(e) => setDeciding({ ...deciding, note: e.target.value })} rows={3} required />
             </Field>
           </FormGrid>
