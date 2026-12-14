@@ -4,6 +4,7 @@ import { request } from "./api";
 import { money, CURRENCY } from "./data";
 import "./covered-lives.css";
 import { todayIso } from "./data";
+import { quoteKey, quoteMatches } from "./newBusiness/quoteState.js";
 
 // The customer is always the main insured (the self relationship); these screens add everyone else.
 const SELF = "Main Insured";
@@ -38,29 +39,40 @@ export function otherLives(record) {
  * plan's rules and the current rate table version, so what is shown is what a save will store (R-18).
  */
 export function useLifeQuote(session, path, body, enabled) {
-  const [state, setState] = useState({ quote: null, error: "", loading: false });
-  const key = enabled ? JSON.stringify(body) : "";
+  const [state, setState] = useState({ quote: null, error: "", loading: false, key: "" });
+  const key = enabled ? quoteKey(body) : "";
   useEffect(() => {
     if (!key) {
-      setState({ quote: null, error: "", loading: false });
+      setState({ quote: null, error: "", loading: false, key: "" });
       return undefined;
     }
+    // NS-17: the price on screen is for what is asked now. The previous plan's price goes at once, and a response
+    // to an earlier request (or for another product or plan) is aborted or dropped, never shown.
+    const asked = JSON.parse(key);
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
     let live = true;
-    setState((s) => ({ ...s, loading: true }));
+    setState({ quote: null, error: "", loading: true, key });
     const timer = window.setTimeout(async () => {
       try {
-        const result = await request(session, path, { method: "POST", body: JSON.parse(key) });
-        if (live) setState({ quote: result.data, error: "", loading: false });
+        const result = await request(session, path, { method: "POST", body: asked, signal: controller?.signal });
+        if (!live) return;
+        setState(
+          quoteMatches(asked, result.data)
+            ? { quote: result.data, error: "", loading: false, key }
+            : { quote: null, error: "", loading: false, key },
+        );
       } catch (err) {
-        if (live) setState({ quote: null, error: err.message, loading: false });
+        if (live && err?.name !== "AbortError") setState({ quote: null, error: err.message, loading: false, key });
       }
     }, 300);
     return () => {
       live = false;
       window.clearTimeout(timer);
+      controller?.abort();
     };
   }, [session, path, key]);
-  return state;
+  // A render between a change and its effect still holds the old state: it is not shown for the new request.
+  return state.key === key ? state : { quote: null, error: "", loading: Boolean(key), key };
 }
 
 // Per-life rates and their totals are quoted to the thebe, even when a rate happens to be whole pula.

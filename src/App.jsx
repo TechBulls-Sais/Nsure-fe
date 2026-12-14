@@ -15,6 +15,14 @@ import CoveredLives, {
   otherLives,
   useLifeQuote,
 } from "./CoveredLives";
+import {
+  applicationBody,
+  benefitLabels,
+  chooseProduct,
+  chooseTier,
+  quoteKey,
+  quoteReplaced,
+} from "./newBusiness/quoteState.js";
 import React, { useState, useEffect, useRef } from "react";
 import {
   ArrowRight,
@@ -2558,7 +2566,10 @@ export default function App() {
                   notify("Application saved.");
                 } catch (error) {
                   notify(error.message, "error");
+                  // The form prices again when its quote was replaced (409).
+                  return error;
                 }
+                return null;
               }}
             />
           )}
@@ -2844,6 +2855,41 @@ function ApplicationForm({
     { customerRef: data.customerRef, product: data.product, tier: data.tier, lives: livesBody(completeLives(lives)) },
     Boolean(ratedTier && data.customerRef && !draft),
   );
+  // NS-19: the Review step shows a stored, versioned quote (premium, cover and the product's own benefit names), and
+  // submitting names that quote and version; the server refuses the submission if it was replaced meanwhile.
+  const reviewAsk =
+    step === 3 && !draft && data.customerRef && data.product && data.tier
+      ? {
+          customerRef: data.customerRef,
+          product: data.product,
+          tier: data.tier,
+          ...(ratedTier ? { lives: livesBody(completeLives(lives)) } : {}),
+        }
+      : null;
+  const reviewKey = quoteKey(reviewAsk);
+  const [reviewed, setReviewed] = useState({ key: "", quote: null, error: "", loading: false });
+  const [requote, setRequote] = useState(0);
+  useEffect(() => {
+    if (!reviewKey) return undefined;
+    let live = true;
+    setReviewed({ key: reviewKey, quote: null, error: "", loading: true });
+    request(session, "/portfolio/quotes", { method: "POST", body: JSON.parse(reviewKey) })
+      .then(({ data: q }) => {
+        if (!live) return;
+        const asked = JSON.parse(reviewKey);
+        setReviewed(
+          q?.product === asked.product && (q?.tier || "") === asked.tier
+            ? { key: reviewKey, quote: q, error: "", loading: false }
+            : { key: reviewKey, quote: null, error: "", loading: false },
+        );
+      })
+      .catch((error) => live && setReviewed({ key: reviewKey, quote: null, error: error.message, loading: false }));
+    return () => {
+      live = false;
+    };
+  }, [session, reviewKey, requote]);
+  const review = reviewed.key === reviewKey ? reviewed : { quote: null, error: "", loading: Boolean(reviewKey) };
+  const benefits = benefitLabels(review.quote);
   // Blank party references and an empty beneficiary list are left out, so nothing on record is overwritten by them.
   const partyFields = {
     proposerRef: details.proposerRef || undefined,
@@ -2866,16 +2912,23 @@ function ApplicationForm({
           mandateDebitDay: details.mandateDebitDay || undefined,
           declarationAccepted: consent,
         })
-      : onSave({
-      ...data,
-      status,
-      ...details,
-      ...partyFields,
-      ...(termOptions.length && termYears ? { termYears: Number(termYears) } : {}),
-      mandateDebitDay: details.mandateDebitDay || undefined,
-      declarationAccepted: consent,
-      ...(ratedTier ? { lives: livesBody(lives) } : {}),
-    });
+      : Promise.resolve(
+          onSave(
+            // NS-19: the reviewed quote by reference and version; no premium or cover of the screen's own.
+            applicationBody(data, status === "Draft" ? null : review.quote, {
+              status,
+              ...details,
+              ...partyFields,
+              ...(termOptions.length && termYears ? { termYears: Number(termYears) } : {}),
+              mandateDebitDay: details.mandateDebitDay || undefined,
+              declarationAccepted: consent,
+              ...(ratedTier ? { lives: livesBody(lives) } : {}),
+            }),
+          ),
+        ).then((failed) => {
+          // The quote was replaced or no longer matches: price it again and show the new offer for review.
+          if (quoteReplaced(failed)) setRequote((n) => n + 1);
+        });
   return (
     <>
       <div className="stepper">
@@ -2979,16 +3032,10 @@ function ApplicationForm({
                   className="select"
                   value={data.product}
                   onChange={(e) => {
-                    const p = products.find((p) => p.name === e.target.value);
-                    const tier = defaultTier(p);
-                    setLives([]);
-                    setData({
-                      ...data,
-                      product: p.name,
-                      tier: tier?.name || "",
-                      premium: tier ? tier.premium : amountOf(p.premium),
-                      amount: tier ? tier.cover : amountOf(p.cover),
-                    });
+                    // NS-17: an empty or unknown choice clears the plan; lives and price go with the old product.
+                    const next = chooseProduct(data, products, e.target.value);
+                    if (next.resetLives) setLives([]);
+                    setData(next.data);
                   }}
                 >
                   {products.map((p) => (
@@ -3002,9 +3049,11 @@ function ApplicationForm({
                     className="select"
                     value={data.tier}
                     onChange={(e) => {
-                      const tier = tiers.find((t) => t.name === e.target.value);
-                      if (!tier.priceIsFrom) setLives([]);
-                      setData({ ...data, tier: tier.name, amount: tier.cover, premium: tier.premium });
+                      // NS-17: the select can report "" or a plan of the previous product while its options
+                      // change; that leaves no plan chosen instead of reading a missing one.
+                      const next = chooseTier(data, tiers, e.target.value);
+                      if (next.resetLives) setLives([]);
+                      setData(next.data);
                     }}
                   >
                     {tiers.map((tier) => (
@@ -3383,15 +3432,14 @@ function ApplicationForm({
                 ["Customer", data.name],
                 ["Product", data.product],
                 ...(data.tier ? [["Tier", data.tier]] : []),
-                ["Cover", money(data.amount)],
+                // NS-19: cover, premium and benefits are the stored quote's, the figures the submission carries.
+                ["Cover", draft ? money(data.amount) : review.quote ? money(review.quote.sumAssured) : "Pricing…"],
                 [
                   "Monthly premium",
-                  ratedTier && !draft
-                    ? priced.quote
-                      ? money(priced.quote.premium)
-                      : "Set when you submit"
-                    : money(data.premium),
+                  draft ? money(data.premium) : review.quote ? money(review.quote.premium) : "Pricing…",
                 ],
+                ...(!draft && benefits.length ? [["Benefits", benefits.join(", ")]] : []),
+                ...(!draft && review.quote ? [["Quote", review.quote.ref + " v" + review.quote.version]] : []),
               ].map(([k, v]) => (
                 <div className="detail-item" key={k}>
                   <small>{k}</small>
@@ -3399,9 +3447,16 @@ function ApplicationForm({
                 </div>
               ))}
             </div>
-            {ratedTier && !draft && priced.error && (
+            {!draft && review.error && (
               <p className="covered-lives-error" role="alert">
-                {priced.error}
+                {review.error}
+              </p>
+            )}
+            {!draft && review.quote?.validUntil && (
+              <p className="muted small">
+                Quoted on {review.quote.pricedOn} · valid until {review.quote.validUntil} · rate version{" "}
+                {review.quote.rateVersion || "flat"}
+                {review.quote.trace?.planDescription ? " · " + review.quote.trace.planDescription : ""}
               </p>
             )}
             {ratedTier && !draft && priced.quote?.effectiveDate && (
@@ -3444,7 +3499,12 @@ function ApplicationForm({
             </Button>
           )}
           {/* A resumed draft waits for its saved details, so nothing on record is overwritten with blanks. */}
-          <Button type="submit" icon={step === 3 ? "Check" : "ArrowRight"} disabled={Boolean(draft) && !resumed}>
+          <Button
+            type="submit"
+            icon={step === 3 ? "Check" : "ArrowRight"}
+            // NS-19: a new application is submitted only on a quote the review shows.
+            disabled={(Boolean(draft) && !resumed) || (step === 3 && !draft && !review.quote)}
+          >
             {step === 3 ? "Submit application" : "Continue"}
           </Button>
         </div>
