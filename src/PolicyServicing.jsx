@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { CheckCircle2, Pencil, Play, Plus } from "lucide-react";
 import { request } from "./api";
 import {
@@ -182,6 +182,15 @@ function PolicyDrawer({ session, notify, profile, policyRef, onClose }) {
   const action = useAction(notify);
   const [form, setForm] = useState(null);
   const [preview, setPreview] = useState(null);
+  // NS-31: when the preview runs out while the drawer is open, render again so Confirm turns itself off and says why.
+  const [, setExpiredTick] = useState(0);
+  useEffect(() => {
+    if (!preview?.validUntil) return undefined;
+    const wait = preview.validUntil - Date.now();
+    if (wait <= 0) return undefined;
+    const timer = setTimeout(() => setExpiredTick((n) => n + 1), wait + 50);
+    return () => clearTimeout(timer);
+  }, [preview]);
   const v = view.data;
   const p = v?.policy;
   // IL04 roster: each life's limit, use, claims, underwriting outcome and warnings, keyed by life id.
