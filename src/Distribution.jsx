@@ -22,6 +22,20 @@ import {
 } from "./ui/workspace";
 import "./fit-tables.css";
 import { todayIso } from "./data";
+import {
+  assignmentBody,
+  assignmentState,
+  batchRelease,
+  chosenProduct,
+  needsChannelException,
+  paymentBody,
+  ruleBody,
+  ruleDecision,
+  ruleProblems,
+  ruleProductChoices,
+  ruleState,
+  statementActions,
+} from "./distribution/commissionControls";
 
 // SH06 distribution and commissions: appointments, commission rules, policy assignments, the commission ledger
 // (accrued from premium events, clawed back on cancellation) and commission statements.
@@ -370,15 +384,20 @@ function Intermediaries({ session, notify, profile, resource }) {
 
 function Rules({ session, notify, profile }) {
   const rules = useResource(session, "/distribution/commission-rules", []);
-  const products = useResource(session, "/public/products", []);
+  // NS-01: live products, and (for those who may propose or approve) configurations not on sale yet.
+  const products = useResource(session, "/distribution/commission-rules/products", []);
   const [form, setForm] = useState(null);
+  const [decide, setDecide] = useState(null);
   const action = useAction(notify);
-  const names = (products.data || []).map((p) => p.name);
+  const choices = useMemo(() => ruleProductChoices(products.data), [products.data]);
+  const chosen = form ? chosenProduct(choices, form.choice) : null;
+  const problems = form ? ruleProblems(form, today()) : [];
 
   const save = async () => {
+    if (problems.length) return;
     const done = await action.run(
-      () => request(session, "/distribution/commission-rules", { method: "POST", body: form }),
-      "Commission rule added",
+      () => request(session, "/distribution/commission-rules", { method: "POST", body: ruleBody(form, choices) }),
+      "Commission rule proposed; someone else approves it before it applies",
     );
     if (done) {
       setForm(null);
@@ -386,25 +405,57 @@ function Rules({ session, notify, profile }) {
     }
   };
 
-  const ruleState = (r) => (r.current ? "In force" : r.effectiveFrom > today() ? "Scheduled" : "Superseded");
+  const decideRule = async () => {
+    const path = "/distribution/commission-rules/" + decide.rule.id + "/" + decide.verdict;
+    const body = decide.note.trim() ? { note: decide.note.trim() } : {};
+    const done = await action.run(
+      () => request(session, path, { method: "POST", body }),
+      decide.verdict === "approve" ? "Commission rule approved" : "Commission rule rejected",
+    );
+    if (done) {
+      setDecide(null);
+      rules.reload();
+    }
+  };
 
   return (
     <>
       {form && (
         <Drawer
           title="New commission rule"
-          description="Rules are never edited: a new rate takes over from its effective date."
+          description="A proposal: someone else approves it before it applies. Rules are never edited or back-dated; a new rate takes over from its effective date."
           onClose={() => setForm(null)}
         >
-          <FormGrid submitLabel="Add rule" busy={action.busy} error={action.error} onSubmit={save}>
-            <Field label="Product">
-              <select value={form.product} onChange={(e) => setForm({ ...form, product: e.target.value })} required>
+          <FormGrid
+            submitLabel="Propose rule"
+            busy={action.busy}
+            error={action.error || (problems.length && form.touched ? problems.join(" ") : "")}
+            onSubmit={() => {
+              setForm({ ...form, touched: true });
+              save();
+            }}
+          >
+            <Field label="Product" hint={chosen?.note || "A product not released yet is chosen by its configuration"}>
+              <select value={form.choice} onChange={(e) => setForm({ ...form, choice: e.target.value })} required>
                 <option value="">Choose a product</option>
-                {names.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
+                {choices.live.length > 0 && (
+                  <optgroup label="On sale">
+                    {choices.live.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {choices.drafts.length > 0 && (
+                  <optgroup label="Not released yet">
+                    {choices.drafts.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </Field>
             <Field label="Intermediary type">
@@ -438,12 +489,51 @@ function Rules({ session, notify, profile }) {
                 required
               />
             </Field>
-            <Field label="Effective from">
+            <Field label="Effective from" hint="Today or later; it applies only once approved">
               <input
                 type="date"
+                min={today()}
                 value={form.effectiveFrom}
                 onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })}
                 required
+              />
+            </Field>
+            <Field label="Reason" full>
+              <input maxLength={500} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
+      {decide && (
+        <Drawer
+          title={(decide.verdict === "approve" ? "Approve" : "Reject") + " rule #" + decide.rule.id}
+          description={
+            decide.rule.product +
+            " · " +
+            (decide.rule.intermediaryType === "BROKER" ? "Broker" : "Agent") +
+            " · " +
+            pct(decide.rule.initialRatePercent) +
+            " / " +
+            pct(decide.rule.renewalRatePercent) +
+            " from " +
+            decide.rule.effectiveFrom +
+            " · proposed by " +
+            decide.rule.createdBy
+          }
+          onClose={() => setDecide(null)}
+        >
+          <FormGrid
+            submitLabel={decide.verdict === "approve" ? "Approve rule" : "Reject rule"}
+            busy={action.busy}
+            error={action.error}
+            onSubmit={decideRule}
+          >
+            <Field label={decide.verdict === "approve" ? "Note" : "Why it is rejected"} full>
+              <input
+                maxLength={500}
+                value={decide.note}
+                required={decide.verdict === "reject"}
+                onChange={(e) => setDecide({ ...decide, note: e.target.value })}
               />
             </Field>
           </FormGrid>
@@ -451,18 +541,19 @@ function Rules({ session, notify, profile }) {
       )}
       <Panel
         title="Commission rules"
-        subtitle="The rule in force is the latest one effective on the premium date, per product and intermediary type."
+        subtitle="Proposed by one person, approved by another. The rule in force is the latest approved one effective on the premium date, per product and intermediary type; a rule for a product not released yet applies from its release."
         action={
           can(profile, "MANAGE_DISTRIBUTION") && (
             <Button
               icon={Plus}
               onClick={() =>
                 setForm({
-                  product: "",
+                  choice: "",
                   intermediaryType: "AGENT",
                   initialRatePercent: "",
                   renewalRatePercent: "",
                   effectiveFrom: today(),
+                  reason: "",
                 })
               }
             >
@@ -471,16 +562,16 @@ function Rules({ session, notify, profile }) {
           )
         }
       >
-        <ErrorNote error={rules.error} />
+        <ErrorNote error={rules.error || products.error} />
         <DataTable
           rows={rules.data}
           loading={rules.loading}
           rowKey={(r) => r.id}
           empty="No commission rules"
-          emptyDetail="Add a rule per product and intermediary type; until then premiums accrue no commission."
-          searchPlaceholder="Search product, type, added by…"
+          emptyDetail="Propose a rule per product and intermediary type; until one is approved, premiums accrue no commission."
+          searchPlaceholder="Search product, type, status, added by…"
           columns={[
-            { key: "product", label: "Product" },
+            { key: "product", label: "Product", render: (r) => r.product + (r.configRef ? " (" + r.configRef + ")" : "") },
             { key: "intermediaryType", label: "Type", render: (r) => (r.intermediaryType === "BROKER" ? "Broker" : "Agent") },
             {
               key: "initialRatePercent",
@@ -496,15 +587,43 @@ function Rules({ session, notify, profile }) {
               sortValue: (r) => Number(r.renewalRatePercent),
               render: (r) => pct(r.renewalRatePercent),
             },
-            { key: "effectiveFrom", label: "Effective from" },
+            { key: "effectiveFrom", label: "Effective", render: (r) => r.effectiveFrom + (r.effectiveTo ? " – " + r.effectiveTo : "") },
             {
-              key: "current",
+              key: "status",
               label: "State",
-              sortValue: ruleState,
-              render: (r) =>
-                r.current ? <Badge tone="green">In force</Badge> : r.effectiveFrom > today() ? <Badge tone="blue">Scheduled</Badge> : <Badge tone="amber">Superseded</Badge>,
+              sortValue: (r) => ruleState(r, today()).label,
+              render: (r) => {
+                const state = ruleState(r, today());
+                return <Badge tone={state.tone}>{state.label}</Badge>;
+              },
             },
-            { key: "createdBy", label: "Added by" },
+            {
+              key: "createdBy",
+              label: "Proposed / decided",
+              render: (r) => r.createdBy + (r.approvedBy ? " / " + r.approvedBy : "") + (r.versionNo ? " · v" + r.versionNo : ""),
+            },
+            {
+              key: "act",
+              label: "",
+              render: (r) => {
+                const d = ruleDecision(r, profile, today());
+                return (
+                  <span className="ws-row-actions">
+                    {d.approve && (
+                      <Button variant="secondary" icon={BadgeCheck} onClick={() => setDecide({ rule: r, verdict: "approve", note: "" })}>
+                        Approve
+                      </Button>
+                    )}
+                    {d.reject && (
+                      <Button variant="secondary" onClick={() => setDecide({ rule: r, verdict: "reject", note: "" })}>
+                        Reject
+                      </Button>
+                    )}
+                    {d.hint && <small className="ws-hint">{d.hint}</small>}
+                  </span>
+                );
+              },
+            },
           ]}
         />
       </Panel>
@@ -693,16 +812,19 @@ function Assignments({ session, notify, profile, intermediaries, onChange }) {
   const eligible = intermediaries.filter((i) => i.canTakeBusiness);
 
   const save = async () => {
-    const body = { policyRef: form.policyRef.trim(), intermediaryRef: form.intermediaryRef };
-    if (form.effectiveFrom) body.effectiveFrom = form.effectiveFrom;
-    if (form.reason) body.reason = form.reason;
+    // NS-21: a product not sold through intermediaries needs an exception, which a second person approves.
+    const body = assignmentBody(form);
+    if (form.exception && !body.exceptionReason) {
+      setForm({ ...form, channelRefused: true });
+      return;
+    }
     const current = (assignments.data || []).find(
       (a) => a.open && a.policyRef.toUpperCase() === body.policyRef.toUpperCase(),
     );
     const target = eligible.find((i) => i.ref === body.intermediaryRef);
     // The list may be filtered to another policy, so an existing assignment cannot be ruled out.
     const unknown = !current && filter && filter.toUpperCase() !== body.policyRef.toUpperCase();
-    if (current || unknown) {
+    if ((current || unknown) && !body.exceptionReason) {
       const ok = await confirm({
         title: "Transfer " + body.policyRef + "?",
         message: current ? (
@@ -721,21 +843,33 @@ function Assignments({ session, notify, profile, intermediaries, onChange }) {
       });
       if (!ok) return;
     }
+    let refused = null;
     const done = await action.run(
-      () => request(session, "/distribution/assignments", { method: "POST", body }),
-      current || unknown ? "Transfer of " + body.policyRef + " sent for approval" : "Policy " + body.policyRef + " assigned",
+      () =>
+        request(session, "/distribution/assignments", { method: "POST", body }).catch((e) => {
+          refused = e;
+          throw e;
+        }),
+      body.exceptionReason
+        ? "Exception for " + body.policyRef + " sent for approval; no commission until it is approved"
+        : current || unknown
+          ? "Transfer of " + body.policyRef + " sent for approval"
+          : "Policy " + body.policyRef + " assigned",
     );
     if (done) {
       setForm(null);
       assignments.reload();
       onChange?.();
+    } else if (refused && needsChannelException(refused)) {
+      setForm({ ...form, exception: true, channelRefused: true });
     }
   };
 
   const decideTransfer = async (r, verdict) => {
     const done = await action.run(
       () => request(session, "/distribution/assignments/" + r.id + "/" + verdict, { method: "POST" }),
-      verdict === "approve" ? "Transfer approved from " + r.effectiveFrom : "Transfer rejected",
+      (r.channelCheck === "EXCEPTION" ? "Exception " : "Transfer ") +
+        (verdict === "approve" ? "approved from " + r.effectiveFrom : "rejected"),
     );
     if (done) {
       assignments.reload();
@@ -784,6 +918,22 @@ function Assignments({ session, notify, profile, intermediaries, onChange }) {
             <Field label="Reason for a transfer" full>
               <input maxLength={500} value={form.reason || ""} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
             </Field>
+            {form.channelRefused && (
+              <p className="ws-hint" role="alert">
+                This product is not sold through intermediaries, so the policy cannot simply be assigned. Ask for an
+                exception: a second person approves it, and no commission accrues until then.
+              </p>
+            )}
+            {(form.exception || form.channelRefused) && (
+              <Field label="Why an exception is needed" full>
+                <input
+                  maxLength={500}
+                  value={form.exceptionReason || ""}
+                  required
+                  onChange={(e) => setForm({ ...form, exception: true, exceptionReason: e.target.value })}
+                />
+              </Field>
+            )}
           </FormGrid>
         </Drawer>
       )}
@@ -828,15 +978,15 @@ function Assignments({ session, notify, profile, intermediaries, onChange }) {
             {
               key: "open",
               label: "State",
-              sortValue: (r) => r.status + (r.open ? "Open" : "Transferred"),
-              render: (r) =>
-                r.status === "PENDING" ? (
-                  <Badge tone="amber">Transfer awaiting approval</Badge>
-                ) : r.status === "REJECTED" ? (
-                  <Badge tone="red">Transfer rejected</Badge>
-                ) : (
-                  <Badge tone={r.open ? "green" : "blue"}>{r.open ? "Open" : "Transferred"}</Badge>
-                ),
+              sortValue: (r) => assignmentState(r).label,
+              render: (r) => {
+                const state = assignmentState(r);
+                return (
+                  <span title={r.channelNote || undefined}>
+                    <Badge tone={state.tone}>{state.label}</Badge>
+                  </span>
+                );
+              },
             },
             { key: "assignedBy", label: "By", render: (r) => r.assignedBy + (r.approvedBy ? " / " + r.approvedBy : "") },
             {
@@ -1005,9 +1155,11 @@ function Commissions({ session, notify, profile, intermediaries }) {
 // ── statements ──────────────────────────────────────────────────────────────────────────────────
 
 function Statements({ session, notify, profile, intermediaries, resource, onChange }) {
-  const pay = can(profile, "PAY_COMMISSION");
+  // NS-22: issuing, approving and paying are three authorities held by three people.
+  const issuer = can(profile, "ISSUE_COMMISSION_STATEMENT");
   const [intermediaryRef, setIntermediaryRef] = useState(null);
   const [open, setOpen] = useState(null);
+  const [paying, setPaying] = useState(null);
   const issue = useAction(notify);
   const settle = useAction(notify);
   const confirm = useConfirm();
@@ -1049,24 +1201,19 @@ function Statements({ session, notify, profile, intermediaries, resource, onChan
     }
   };
 
-  const payStatement = async (statement) => {
-    const ok = await confirm({
-      title: "Pay statement " + statement.ref + "?",
-      message: (
-        <>
-          Records {pula(statement.netAmount)} as paid to <strong>{statement.intermediaryName}</strong> for{" "}
-          {statement.lineCount} commission lines. A paid statement is never changed.
-        </>
-      ),
-      confirmLabel: "Mark as paid",
-    });
-    if (!ok) return;
-    const ref = statement.ref;
+  const payStatement = async () => {
+    const body = paymentBody(paying.reference);
+    if (!body) {
+      settle.setError("Enter the bank or EFT reference of the payment (up to 80 characters).");
+      return;
+    }
+    const ref = paying.statement.ref;
     const done = await settle.run(
-      () => request(session, `/distribution/statements/${encodeURIComponent(ref)}/pay`, { method: "POST" }),
-      "Statement " + ref + " paid",
+      () => request(session, `/distribution/statements/${encodeURIComponent(ref)}/pay`, { method: "POST", body }),
+      "Statement " + ref + " paid · ref " + body.paymentReference,
     );
     if (done) {
+      setPaying(null);
       setOpen(done.data);
       resource.reload();
     }
@@ -1094,11 +1241,37 @@ function Statements({ session, notify, profile, intermediaries, resource, onChan
           </FormGrid>
         </Drawer>
       )}
+      {paying && (
+        <Drawer
+          title={"Pay statement " + paying.statement.ref}
+          description={
+            "Records " +
+            pula(paying.statement.netAmount) +
+            " as paid to " +
+            paying.statement.intermediaryName +
+            " for " +
+            paying.statement.lineCount +
+            " commission lines. A paid statement is never changed; sending the same reference again changes nothing."
+          }
+          onClose={() => setPaying(null)}
+        >
+          <FormGrid submitLabel="Mark as paid" busy={settle.busy} error={settle.error} onSubmit={payStatement}>
+            <Field label="Payment reference" hint="The bank or EFT reference; each payment has its own" full>
+              <input
+                maxLength={80}
+                value={paying.reference}
+                onChange={(e) => setPaying({ ...paying, reference: e.target.value })}
+                required
+              />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
       <Panel
         title="Commission statements"
         subtitle="Issued by one person, approved by another, then paid (alone or in a payment batch). A paid statement is never changed; a negative one is carried onto the intermediary's next statement."
         action={
-          pay && (
+          issuer && (
             <Button
               icon={FileText}
               onClick={() => {
@@ -1139,15 +1312,19 @@ function Statements({ session, notify, profile, intermediaries, resource, onChan
               render: (r) =>
                 (r.approvedBy ? r.approvedBy : "—") + (r.carriedFromRef ? " · includes " + pula(r.carriedAmount) + " from " + r.carriedFromRef : ""),
             },
-            { key: "paidAt", label: "Paid", render: (r) => (r.paidAt ? when(r.paidAt) + " · " + r.paidBy : "—") },
+            {
+              key: "paidAt",
+              label: "Paid",
+              render: (r) =>
+                r.paidAt ? when(r.paidAt) + " · " + r.paidBy + (r.paymentReference ? " · " + r.paymentReference : "") : "—",
+            },
             {
               key: "act",
               label: "",
-              render: (r) =>
-                pay && r.status === "ISSUED" && Number(r.netAmount) >= 0 ? (
-                  r.issuedBy === profile?.username ? (
-                    <small className="ws-hint">Needs another approver</small>
-                  ) : (
+              render: (r) => {
+                const act = statementActions(r, profile);
+                if (act.approve) {
+                  return (
                     <Button
                       variant="secondary"
                       icon={BadgeCheck}
@@ -1159,24 +1336,26 @@ function Statements({ session, notify, profile, intermediaries, resource, onChan
                     >
                       Approve
                     </Button>
-                  )
-                ) : pay && r.status === "APPROVED" && !r.batchRef ? (
-                  <Button
-                    variant="secondary"
-                    icon={Banknote}
-                    busy={settle.busy}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      payStatement(r);
-                    }}
-                  >
-                    Pay
-                  </Button>
-                ) : r.status === "ISSUED" && Number(r.netAmount) < 0 ? (
-                  <small className="ws-hint">Owed back: carried to the next statement</small>
-                ) : r.batchRef ? (
-                  <small className="ws-hint">In batch {r.batchRef}</small>
-                ) : null,
+                  );
+                }
+                if (act.pay) {
+                  return (
+                    <Button
+                      variant="secondary"
+                      icon={Banknote}
+                      busy={settle.busy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        settle.setError("");
+                        setPaying({ statement: r, reference: "" });
+                      }}
+                    >
+                      Pay
+                    </Button>
+                  );
+                }
+                return act.hint ? <small className="ws-hint">{act.hint}</small> : null;
+              },
             },
           ]}
         />
@@ -1240,6 +1419,7 @@ const EXCEPTION_REASONS = {
   NO_ASSIGNMENT: "Sold by an intermediary, not assigned",
   NO_RULE: "No commission rule",
   NOT_IN_AGREEMENT: "Outside the agreement",
+  CHANNEL_NOT_ELIGIBLE: "Product not sold through intermediaries",
   OVER_MAX_RATE: "Over the permitted total rate",
 };
 
@@ -1325,6 +1505,7 @@ function PaymentBatches({ session, notify, profile, onChange }) {
   const list = useResource(session, "/distribution/payment-batches", []);
   const action = useAction(notify);
   const [open, setOpen] = useState(null);
+  const [releasing, setReleasing] = useState(null);
   const pay = can(profile, "PAY_COMMISSION");
   const prepare = async () => {
     const done = await action.run(() => request(session, "/distribution/payment-batches", { method: "POST" }), "Payment batch prepared; someone else releases it");
@@ -1334,9 +1515,20 @@ function PaymentBatches({ session, notify, profile, onChange }) {
       onChange?.();
     }
   };
-  const release = async (b) => {
-    const done = await action.run(() => request(session, "/distribution/payment-batches/" + b.ref + "/release", { method: "POST" }), "Batch released and paid");
+  // NS-22: the release carries the bank's reference for the whole file; each statement is paid under it.
+  const release = async () => {
+    const body = paymentBody(releasing.reference, 60);
+    if (!body) {
+      action.setError("Enter the bank's reference for this payment file (up to 60 characters).");
+      return;
+    }
+    const b = releasing.batch;
+    const done = await action.run(
+      () => request(session, "/distribution/payment-batches/" + b.ref + "/release", { method: "POST", body }),
+      "Batch released and paid · ref " + body.paymentReference,
+    );
     if (done) {
+      setReleasing(null);
       setOpen(done.data);
       list.reload();
       onChange?.();
@@ -1354,7 +1546,7 @@ function PaymentBatches({ session, notify, profile, onChange }) {
         )
       }
     >
-      <ErrorNote error={list.error || action.error} />
+      <ErrorNote error={list.error || (!releasing && action.error)} />
       <DataTable
         rows={list.data}
         loading={list.loading}
@@ -1368,31 +1560,60 @@ function PaymentBatches({ session, notify, profile, onChange }) {
           { key: "statementCount", label: "Statements", align: "right" },
           { key: "totalAmount", label: "Control total", align: "right", render: (r) => pula(r.totalAmount) },
           { key: "preparedBy", label: "Prepared by" },
-          { key: "releasedBy", label: "Released by", render: (r) => r.releasedBy || "—" },
+          {
+            key: "releasedBy",
+            label: "Released by",
+            render: (r) => (r.releasedBy ? r.releasedBy + (r.paymentReference ? " · " + r.paymentReference : "") : "—"),
+          },
           { key: "bankFileRef", label: "Bank file", render: (r) => r.bankFileRef + " (" + r.provider + ")" },
           {
             key: "act",
             label: "",
-            render: (r) =>
-              r.status === "PREPARED" &&
-              pay &&
-              (r.preparedBy === profile?.username ? (
-                <small className="ws-hint">Needs another person to release</small>
-              ) : (
-                <Button
-                  variant="secondary"
-                  busy={action.busy}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    release(r);
-                  }}
-                >
-                  Release
-                </Button>
-              )),
+            render: (r) => {
+              const act = batchRelease(r, profile);
+              if (act.hint) return <small className="ws-hint">{act.hint}</small>;
+              return (
+                act.release && (
+                  <Button
+                    variant="secondary"
+                    busy={action.busy}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      action.setError("");
+                      setReleasing({ batch: r, reference: "" });
+                    }}
+                  >
+                    Release
+                  </Button>
+                )
+              );
+            },
           },
         ]}
       />
+      {releasing && (
+        <Drawer
+          title={"Release batch " + releasing.batch.ref}
+          description={
+            releasing.batch.statementCount +
+            " payments · " +
+            pula(releasing.batch.totalAmount) +
+            ". Every statement in it is marked paid under this reference; sending it again changes nothing."
+          }
+          onClose={() => setReleasing(null)}
+        >
+          <FormGrid submitLabel="Release and pay" busy={action.busy} error={action.error} onSubmit={release}>
+            <Field label="Bank payment reference" hint="The reference the bank gave this payment file" full>
+              <input
+                maxLength={60}
+                value={releasing.reference}
+                onChange={(e) => setReleasing({ ...releasing, reference: e.target.value })}
+                required
+              />
+            </Field>
+          </FormGrid>
+        </Drawer>
+      )}
       {open && (
         <Drawer title={"Bank file " + open.bankFileRef} description={open.statementCount + " payments · " + pula(open.totalAmount)} onClose={() => setOpen(null)}>
           <DataTable
