@@ -121,8 +121,11 @@ export async function request(session, path, options = {}) {
       method: options.method || "GET",
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      // NS-17: a request the screen no longer needs (a price for a plan since changed) can be aborted.
+      signal: options.signal,
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
     throw new ApiError(0, UNREACHABLE);
   }
 
