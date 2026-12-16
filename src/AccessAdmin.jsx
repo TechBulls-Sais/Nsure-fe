@@ -4,6 +4,16 @@ import { Dialog, can, pula, useConfirm } from "./ui/workspace";
 import "./access.css";
 import { CURRENCY, formatWhen } from "./data";
 import { todayIso } from "./data";
+import {
+  SCOPE_KINDS,
+  isStaff,
+  isSuperAdminUser,
+  kindLabel,
+  portfolioSummary,
+  scopePayload,
+  scopeProblems,
+  scopesFor,
+} from "./security/portfolioScope";
 
 // Access administration: roles, the permission vocabulary, users and claim approval limits. The page opens with any
 // of READ_ROLE, READ_USER or READ_PERMISSION, and each tab and action shows only with the code its endpoint checks
@@ -82,6 +92,8 @@ export default function AccessAdmin({ session, notify, profile }) {
   const [pending, setPending] = useState([]);
   const [emergency, setEmergency] = useState([]);
   const [limits, setLimits] = useState([]);
+  const [scopes, setScopes] = useState([]);
+  const [portfolioUser, setPortfolioUser] = useState(null);
   const [editor, setEditor] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -111,13 +123,15 @@ export default function AccessAdmin({ session, notify, profile }) {
               throw err;
             })
         : Promise.resolve([]);
-    const [rolesD, permissionsD, usersD, limitsD, pendingD, emergencyD] = await Promise.all([
+    const [rolesD, permissionsD, usersD, limitsD, pendingD, emergencyD, scopesD] = await Promise.all([
       get("/roles", allow.readRoles),
       get("/permissions", allow.readPermissions),
       get("/users", allow.readUsers),
       get("/admin/approval-authorities", allow.readRoles),
       get("/audits?status=AWAITING_APPROVAL&size=200", allow.readAudit),
       get("/admin/emergency-access", readEmergency),
+      // NS-SH11-002: a desk user sees no records until a portfolio row is recorded for them.
+      get("/portfolio-scopes", allow.readUsers),
     ]);
     setRoles(rolesD);
     setPermissions(permissionsD);
@@ -125,6 +139,7 @@ export default function AccessAdmin({ session, notify, profile }) {
     setPending(Array.isArray(pendingD) ? pendingD : pendingD.items || []);
     setEmergency(emergencyD);
     setLimits(limitsD.map((row) => ({ ...row, id: row.roleId })));
+    setScopes(scopesD);
   }
 
   useEffect(() => {
@@ -283,7 +298,10 @@ export default function AccessAdmin({ session, notify, profile }) {
           <div className="panel-header">
             <div>
               <h2>Users</h2>
-              <p className="subtitle">Assign one or more roles to each person.</p>
+              <p className="subtitle">
+                Assign one or more roles to each person. A staff user sees no customers, policies or claims until
+                their portfolio is set.
+              </p>
             </div>
             {allow.createUser && (
               <button
@@ -300,15 +318,32 @@ export default function AccessAdmin({ session, notify, profile }) {
             )}
           </div>
           <ResourceTable
-            columns={["Username", "Roles", "Status"]}
+            columns={["Username", "Roles", "Portfolio", "Status"]}
             rows={users}
-            render={(user) => (
-              <>
-                <td>{user.username}</td>
-                <td>{(user.roles || []).join(", ") || "None"}</td>
-                <td>{user.enabled ? "Active" : "Disabled"}</td>
-              </>
-            )}
+            render={(user) => {
+              const summary = portfolioSummary(scopesFor(scopes, user.username), {
+                staff: isStaff(user, rolesById),
+                superAdmin: isSuperAdminUser(user, rolesById),
+              });
+              return (
+                <>
+                  <td>{user.username}</td>
+                  <td>{(user.roles || []).join(", ") || "None"}</td>
+                  <td>
+                    <span className="access-name-cell">
+                      <span className={"badge " + summary.tone} data-testid={"portfolio-" + user.username}>
+                        <span className="status-dot" />
+                        {summary.label}
+                      </span>
+                      <button type="button" className="btn secondary" onClick={() => setPortfolioUser(user)}>
+                        Portfolio
+                      </button>
+                    </span>
+                  </td>
+                  <td>{user.enabled ? "Active" : "Disabled"}</td>
+                </>
+              );
+            }}
             editable={() => allow.updateUser}
             removable={(user) => allow.deleteUser && user.username !== "admin" && user.username !== "system"}
             onEdit={(user) => setEditor({ kind: "user", record: { ...user, password: "" } })}
@@ -456,8 +491,29 @@ export default function AccessAdmin({ session, notify, profile }) {
                         }),
                       form.roleName + " may now approve up to " + pula(form.amount) + ".",
                     )
-                  : run(() => saveUser(session, form), form.id ? "User updated." : "User created.")
+                  : run(() => saveUser(session, form), (pending) =>
+                      pending
+                        ? AWAITING_APPROVAL_MESSAGE + (form.id ? "" : " Set their portfolio once the user is approved.")
+                        : form.id
+                          ? "User updated."
+                          : "User created. Set their portfolio so they can see customers, policies and claims.",
+                    )
           }
+        />
+      )}
+
+      {portfolioUser && (
+        <PortfolioDialog
+          session={session}
+          notify={notify}
+          user={portfolioUser}
+          rows={scopesFor(scopes, portfolioUser.username)}
+          staff={isStaff(portfolioUser, rolesById)}
+          superAdmin={isSuperAdminUser(portfolioUser, rolesById)}
+          mayChange={allow.updateUser}
+          confirm={confirm}
+          reload={load}
+          onClose={() => setPortfolioUser(null)}
         />
       )}
     </>
@@ -1425,6 +1481,188 @@ function SecurityEventsPanel({ session, notify, profile }) {
         </Dialog>
       )}
     </section>
+  );
+}
+
+/**
+ * NS-SH11-002: what one user may see. A desk user with no row sees nothing; ALL is the whole book; narrower rows
+ * replace ALL. Rows are added and removed at once (GET/POST/DELETE /portfolio-scopes, READ_USER / UPDATE_USER);
+ * the server checks that a customer, policy, intermediary or scheme reference exists.
+ */
+function PortfolioDialog({ session, notify, user, rows, staff, superAdmin, mayChange, confirm, reload, onClose }) {
+  const [form, setForm] = useState({ kind: rows.length ? "PRODUCT" : "ALL", ref: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const summary = portfolioSummary(rows, { staff, superAdmin });
+  const chosen = SCOPE_KINDS.find((k) => k.kind === form.kind) || SCOPE_KINDS[0];
+  const problems = scopeProblems(form, rows);
+
+  async function change(work, message) {
+    setBusy(true);
+    setError("");
+    try {
+      await work();
+      await reload();
+      notify(message, "success");
+      return true;
+    } catch (err) {
+      setError(err.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function add() {
+    if (problems.length) return;
+    const body = scopePayload(user.username, form);
+    const added = await change(
+      () => request(session, "/portfolio-scopes", { method: "POST", body }),
+      body.kind === "ALL"
+        ? user.username + " now sees the whole book."
+        : user.username + " now sees " + kindLabel(body.kind).toLowerCase() + " " + body.ref + ".",
+    );
+    if (added) setForm({ kind: "PRODUCT", ref: "" });
+  }
+
+  async function remove(row) {
+    const last = rows.length === 1;
+    const ok = await confirm({
+      title: `Remove ${kindLabel(row.kind).toLowerCase()} ${row.kind === "ALL" ? "" : row.ref} from ${user.username}?`,
+      message: last ? (
+        <>
+          This is <strong>{user.username}</strong>&apos;s only portfolio row: they will see no customers, policies or
+          claims.
+        </>
+      ) : (
+        <>
+          <strong>{user.username}</strong> no longer sees records through this row.
+        </>
+      ),
+      confirmLabel: "Remove",
+      tone: "danger",
+    });
+    if (!ok) return;
+    await change(
+      () => request(session, "/portfolio-scopes/" + row.id, { method: "DELETE" }),
+      "Portfolio row removed from " + user.username + ".",
+    );
+  }
+
+  return (
+    <Dialog
+      title={"Portfolio · " + user.username}
+      eyebrow="Access"
+      description="The customers, policies and claims this person may see."
+      onClose={onClose}
+      footer={
+        <button type="button" className="btn secondary" onClick={onClose}>
+          Close
+        </button>
+      }
+    >
+      {error && <p className="form-error">{error}</p>}
+      <p>
+        <span className={"badge " + summary.tone} data-testid="portfolio-summary">
+          <span className="status-dot" />
+          {summary.label}
+        </span>
+      </p>
+      {superAdmin && <p className="ws-hint">A Super Admin always sees the whole book; rows here are not needed.</p>}
+      {!superAdmin && !staff && (
+        <p className="ws-hint">This user has no desk-access role, so the staff portfolio does not limit them.</p>
+      )}
+      {staff && !superAdmin && !rows.length && (
+        <div className="notice" role="status">
+          <p>
+            <strong>{user.username}</strong> sees no customers, policies or claims until a portfolio row is recorded.
+            Add the whole book, or narrower rows to limit them.
+          </p>
+        </div>
+      )}
+      {rows.some((row) => row.kind === "ALL") && rows.some((row) => row.kind !== "ALL") && (
+        <p className="ws-hint">Narrower rows replace the whole book: this user sees only what they list.</p>
+      )}
+      {rows.length > 0 && (
+        <div className="table-wrap">
+          <table className="data-table access-table">
+            <thead>
+              <tr>
+                <th>Sees</th>
+                <th>Reference</th>
+                <th>Recorded by</th>
+                <th className="access-actions">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td>{kindLabel(row.kind)}</td>
+                  <td>{row.kind === "ALL" ? "—" : row.ref}</td>
+                  <td>{row.recordedBy || "—"}</td>
+                  <td className="access-actions">
+                    {mayChange && (
+                      <button type="button" className="btn secondary" disabled={busy} onClick={() => remove(row)}>
+                        Remove
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {mayChange ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            add();
+          }}
+        >
+          <div className="field-grid">
+            <label className="form-label">
+              Add
+              <select
+                className="input"
+                value={form.kind}
+                onChange={(event) => setForm({ kind: event.target.value, ref: "" })}
+              >
+                {SCOPE_KINDS.map((k) => (
+                  <option key={k.kind} value={k.kind}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+              <small className="ws-hint">{chosen.hint}</small>
+            </label>
+            {chosen.refLabel && (
+              <label className="form-label">
+                {chosen.refLabel}
+                <input
+                  className="input"
+                  value={form.ref}
+                  maxLength={100}
+                  onChange={(event) => setForm({ ...form, ref: event.target.value })}
+                />
+              </label>
+            )}
+          </div>
+          <p>
+            <button className="btn primary" disabled={busy || problems.length > 0} title={problems[0] || ""}>
+              {busy ? "Saving…" : "Add to portfolio"}
+            </button>{" "}
+            {problems.length > 0 && (form.kind === "ALL" || form.ref) && (
+              <small className="ws-hint">{problems[0]}</small>
+            )}
+          </p>
+        </form>
+      ) : (
+        <p className="ws-hint">Changing a portfolio needs UPDATE_USER.</p>
+      )}
+    </Dialog>
   );
 }
 
