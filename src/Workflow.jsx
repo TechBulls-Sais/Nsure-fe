@@ -23,6 +23,19 @@ import { useConfirm } from "./ui/overlay";
 import { can as holds } from "./ui/workspace";
 import { PayoutInstructions } from "./PayoutInstructions";
 import { PremiumConfirm } from "./payments/PremiumConfirm";
+import {
+  approvalLimit,
+  assessmentBody,
+  assessmentProblem,
+  blockedReason,
+  decisionAmount,
+  evidenceGate,
+  fourEyesNote,
+  legal,
+  mayDo,
+  payeeSourceLabel,
+  payeeVerification,
+} from "./claims/claimActions";
 import "./workflow.css";
 import "./access.css";
 import { todayIso } from "./data";
@@ -1173,22 +1186,31 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
     };
   }, [session, c.id, c.version]);
   const open = OPEN_CLAIM.includes(c.status);
-  // Legal from the claim's state (the server's list); whether this user may take it is the permission check below.
-  const can = (action) => c.actions?.includes(action);
+  // NS-23 to NS-26: what this person may do now is the server's answer (claim.authority): legal from the claim's
+  // state, permitted, and not closed to them by four-eyes, payout separation, an unverified payee or their limit.
+  // Older servers without it fall back to the state's legal actions.
+  const can = (action) => (c.authority ? mayDo(c, action) : c.actions?.includes(action));
   // Four-eyes: whoever assessed the claim may not also approve its payout, unless they hold the break-glass
   // OVERRIDE_CLAIM_FOUR_EYES and write down why (the reason is kept on the claim and in the controls register).
   const assessedByMe = Boolean(c.recommendedBy) && c.recommendedBy === profile?.username;
   const breakGlass = assessedByMe && holds(profile, "OVERRIDE_CLAIM_FOUR_EYES");
   const mayApprove = can("approve") && holds(profile, "APPROVE_CLAIM") && (!assessedByMe || breakGlass);
+  const [assessing, setAssessing] = useState(null);
   const stpLabel = c.stpIneligibleCode ? STP_INELIGIBLE_LABELS[c.stpIneligibleCode] || c.stpIneligibleCode : null;
   const result = (name) => c.checks?.find((check) => check.name === name)?.result;
   const hardFailed = HARD_CHECKS.filter((name) => result(name) === "Fail");
   const notChecked = HARD_CHECKS.some((name) => result(name) === "Pending");
   const softFailed = SOFT_CHECKS.filter((name) => result(name) === "Fail");
-  // NS-SH05-003: mandatory evidence still outstanding does not block the claim, but approving it needs a reason.
-  const missingEvidence = (c.evidence || []).filter((e) => e.mandatory && !e.received).map((e) => e.documentType);
   const calc = financials?.calculation;
   const mostPayable = calc ? Number(calc.mostPayable) : Number(c.amount);
+  // NS-25: the approver decides on what the assessor recommended unless they type an amount of their own.
+  const decided = decisionAmount(c, payout, mostPayable);
+  // NS-24: above the evidence waiver ceiling the documents must be on file; at or below it, a reason waives them.
+  const evidence = evidenceGate(c, decided);
+  const missingEvidence = evidence.missing;
+  // NS-26: the approver's own limit against this payout, shown before they confirm anything.
+  const authority = approvalLimit(c, decided);
+  const verification = payeeVerification(c, me);
   const partialPayout = Boolean(payout) && Number(payout) < mostPayable;
   const needsExclusionNote = Boolean(calc?.exclusions);
   // Why the claim cannot move towards payout; the server refuses the same cases.
@@ -1210,7 +1232,7 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
   const canEditPayee =
     (open || c.status === "Payout Failed") && (holds(profile, "UPDATE_CLAIM") || holds(profile, "ASSESS_CLAIM"));
   const approve = async () => {
-    const amount = payout ? Number(payout) : mostPayable;
+    const amount = decided;
     const ok = await confirm({
       title: "Approve " + c.id + "?",
       message: (
@@ -1224,6 +1246,7 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
           evidenceReason={evidenceReason.trim()}
           breakGlass={breakGlass}
           fourEyesReason={fourEyesReason.trim()}
+          authority={authority}
         />
       ),
       confirmLabel: breakGlass ? "Override and approve" : "Approve payout",
@@ -1243,7 +1266,7 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
             ...(payee.accountRef ? { payeeAccountRef: payee.accountRef } : {}),
             ...(softFailed.length ? { overrideReason: overrideReason.trim() } : {}),
             ...(breakGlass ? { fourEyesOverrideReason: fourEyesReason.trim() } : {}),
-            ...(missingEvidence.length ? { evidenceOverrideReason: evidenceReason.trim() } : {}),
+            ...(evidence.waivable ? { evidenceOverrideReason: evidenceReason.trim() } : {}),
             ...(decisionReason.trim() ? { reason: decisionReason.trim() } : {}),
             ...(needsExclusionNote ? { exclusionNote: exclusionNote.trim() } : {}),
           },
@@ -1370,8 +1393,20 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
         <div className="notice wf-alert" role="status">
           <ShieldAlert size={18} aria-hidden="true" />
           <p>
-            <strong>Required evidence not yet on file:</strong> {missingEvidence.join(", ")}. The claim can still be
-            assessed; approving it before the evidence arrives needs a reason, which is kept with the claim.
+            <strong>
+              Required evidence not yet on file: {missingEvidence.length} of{" "}
+              {(c.evidence || []).filter((e) => e.mandatory).length}
+            </strong>{" "}
+            ({missingEvidence.join(", ")}).{" "}
+            {evidence.blocking
+              ? "A payout of " +
+                money(decided) +
+                " is above the evidence waiver ceiling of " +
+                money(evidence.ceiling) +
+                ", so it cannot be recommended or approved until the documents are on file. Ask for the evidence."
+              : "A payout up to " +
+                money(evidence.ceiling) +
+                " may be approved without it only with a reason, which is kept with the claim."}
           </p>
         </div>
       )}
@@ -1460,39 +1495,89 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
             <strong>{payeeComplete ? payee.name : "No payee with payout details yet"}</strong>
             <small>
               {payeeComplete
-                ? [payee.relationship, payee.payoutMethod + " " + payee.accountRef, payee.source]
+                ? [payee.relationship, payee.payoutMethod + " " + payee.accountRef, payeeSourceLabel(c)]
                     .filter(Boolean)
                     .join(" · ")
                 : "Add who this claim pays before it can be assessed."}
             </small>
           </div>
           {!payee.verified && c.payeeChangedBy && (
-            <small className="muted">Changed by {c.payeeChangedBy}: someone else verifies it</small>
+            <small className="muted">Entered by {c.payeeChangedBy}: someone else verifies it</small>
           )}
           <span className={"badge " + (payee.verified ? "green" : "amber")}>
             <span className="status-dot" />
-            {payee.verified ? "Verified" + (payee.verifiedBy ? " by " + payee.verifiedBy : "") : "Not verified"}
+            {payee.verified
+              ? "Verified" +
+                (payee.verifiedBy ? " by " + payee.verifiedBy : "") +
+                (c.payeeVerifiedAt ? " · " + formatWhen(c.payeeVerifiedAt) : "")
+              : "Not verified"}
           </span>
         </div>
       )}
       {canEditPayee && !editPayee && (
-        <Btn variant="secondary" onClick={() => setEditPayee(true)}>
-          {payeeComplete ? "Change payee" : "Add payee"}
-        </Btn>
+        <div className="detail-actions">
+          <Btn variant="secondary" onClick={() => setEditPayee(true)}>
+            {payeeComplete ? "Change payee" : "Add payee"}
+          </Btn>
+          {/* NS-23: someone other than whoever entered the details checks them against the claim documents. */}
+          {payeeComplete && !payee.verified && (
+            <Btn
+              icon={BadgeCheck}
+              disabled={busy || !verification.canVerify}
+              title={verification.reason || undefined}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: "Verify the payee's payout details?",
+                  message: (
+                    <>
+                      Confirm you checked <strong>{payee.name}</strong>, {payee.payoutMethod} {payee.accountRef}{" "}
+                      against the claim documents. Your name is recorded as the verifier.
+                    </>
+                  ),
+                  confirmLabel: "Verify details",
+                });
+                if (!ok) return;
+                call(
+                  "/payee",
+                  {
+                    method: "PUT",
+                    body: {
+                      name: payee.name,
+                      relationship: payee.relationship,
+                      mobile: payee.mobile,
+                      payoutMethod: payee.payoutMethod,
+                      accountRef: payee.accountRef,
+                      verified: true,
+                    },
+                  },
+                  "Payee details verified.",
+                );
+              }}
+            >
+              Verify payee details
+            </Btn>
+          )}
+          {payeeComplete && !payee.verified && verification.reason && (
+            <small className="muted">{verification.reason}</small>
+          )}
+        </div>
       )}
 
       {c.recommendedBy && (
         <p className="muted small">
-          Assessed by {c.recommendedBy}
+          Recommended by {c.recommendedBy}
+          {c.recommendedAmount != null ? " for " + money(c.recommendedAmount) : ""}
           {c.adjudicatedBy ? " · decided by " + c.adjudicatedBy : ""}
-          {c.fourEyesApplied === true
-            ? " · four-eyes applied"
-            : c.fourEyesApplied === false
-              ? c.fourEyesOverrideReason
-                ? " · four-eyes overridden (break-glass)"
-                : " · four-eyes control was off"
-              : ""}
+          {fourEyesNote(c) ? " · " + fourEyesNote(c) : ""}
         </p>
+      )}
+      {c.assessmentNote && (
+        <div className="notice">
+          <BadgeCheck size={18} aria-hidden="true" />
+          <p>
+            <strong>Assessment{c.recommendedBy ? " by " + c.recommendedBy : ""}:</strong> {c.assessmentNote}
+          </p>
+        </div>
       )}
       {c.fourEyesOverrideReason && (
         <div className="notice wf-alert">
@@ -1582,22 +1667,86 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
             Re-run checks
           </Btn>
         )}
-        {can("assess") && holds(profile, "ASSESS_CLAIM") && (
+        {/* NS-25: never offered on a claim that can only be rejected (the server leaves it out of the actions). */}
+        {can("assess") && holds(profile, "ASSESS_CLAIM") && !blocked && !assessing && (
           <Btn
             icon={BadgeCheck}
-            disabled={busy || !payeeComplete || !!blocked}
-            title={
-              blocked ||
-              (payeeComplete
-                ? missingEvidence.length
-                  ? "Required evidence outstanding: " + missingEvidence.join(", ")
-                  : undefined
-                : "Add the payee first")
-            }
-            onClick={() => call("/assess", { method: "POST", body: {} }, c.id + " is recommended for approval.")}
+            disabled={busy || !payeeComplete}
+            title={payeeComplete ? undefined : "Add the payee first"}
+            onClick={() => setAssessing({ note: "", amount: String(mostPayable) })}
           >
             Assess &amp; recommend
           </Btn>
+        )}
+        {assessing && (
+          <div className="wf-reason">
+            <label className="form-label">
+              <span>Assessment note (what was checked and why it should be paid)</span>
+              <textarea
+                className="textarea"
+                rows={3}
+                maxLength={1000}
+                autoFocus
+                value={assessing.note}
+                onChange={(e) => setAssessing({ ...assessing, note: e.target.value })}
+                placeholder="e.g. Death certificate and ID match the covered life; event within cover; no exclusions apply"
+              />
+            </label>
+            <label className="form-label">
+              <span>Recommended payout (most payable {money(mostPayable)})</span>
+              <input
+                className="input"
+                type="number"
+                min="0.01"
+                step="0.01"
+                max={mostPayable}
+                value={assessing.amount}
+                onChange={(e) => setAssessing({ ...assessing, amount: e.target.value })}
+              />
+            </label>
+            {(() => {
+              const gate = evidenceGate(c, assessing.amount);
+              const problem =
+                assessmentProblem(assessing.note, assessing.amount, mostPayable) ||
+                (gate.blocking
+                  ? "Required evidence is not on file (" +
+                    gate.missing.join(", ") +
+                    "). Above " +
+                    money(gate.ceiling) +
+                    " it cannot be recommended without it; ask for the evidence first."
+                  : null);
+              return (
+                <>
+                  {problem && <small className="muted">{problem}</small>}
+                  {!payee.verified && (
+                    <small className="muted">
+                      The payee is not verified yet; it must be verified by someone other than whoever entered it before
+                      the claim can be approved.
+                    </small>
+                  )}
+                  <div className="detail-actions">
+                    <Btn variant="secondary" onClick={() => setAssessing(null)}>
+                      Back
+                    </Btn>
+                    <Btn
+                      icon={BadgeCheck}
+                      disabled={busy || Boolean(problem)}
+                      onClick={async () => {
+                        const ok = await call(
+                          "/assess",
+                          { method: "POST", body: assessmentBody(assessing.note, assessing.amount) },
+                          c.id + " is recommended for approval.",
+                        );
+                        if (ok) setAssessing(null);
+                      }}
+                    >
+                      Recommend {assessing.amount ? money(Number(assessing.amount)) : ""}
+                    </Btn>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
         )}
         {can("register") && holds(profile, "CREATE_CLAIM") && (
           <Btn
@@ -1644,7 +1793,7 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
             />
           </label>
         )}
-        {mayApprove && !blocked && missingEvidence.length > 0 && (
+        {mayApprove && !blocked && evidence.waivable && (
           <label className="form-label wf-override">
             <span>Reason for approving without {missingEvidence.join(", ")} (kept with the claim)</span>
             <textarea
@@ -1700,6 +1849,27 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
             />
           </label>
         )}
+        {/* NS-26: the approver's limit is shown before they confirm; above it they refer the claim instead. */}
+        {c.status === "Recommended" && authority && (
+          <p className={"small " + (authority.within ? "muted" : "form-error")} role="status">
+            {authority.unlimited
+              ? "Your claim approval limit: unlimited."
+              : "Your claim approval limit: " +
+                money(authority.limit) +
+                (authority.amount != null
+                  ? " · " +
+                    (authority.basis === "referred"
+                      ? "this claim was referred for "
+                      : authority.basis === "recommended"
+                        ? "this claim is recommended for "
+                        : "this payout of ") +
+                    money(authority.amount) +
+                    (authority.within
+                      ? " is within it."
+                      : " is above it, so refer it to a higher authority. It is not approved for less to fit your limit.")
+                  : ".")}
+          </p>
+        )}
         {mayApprove && (
           <span className="wf-pay">
             <input
@@ -1708,7 +1878,7 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
               min="0.01"
               step="0.01"
               max={calc ? calc.eligible : c.amount}
-              placeholder={"Payout (default " + mostPayable + ")"}
+              placeholder={"Payout (default " + decided + ")"}
               aria-label="Payout amount"
               value={payout}
               onChange={(e) => setPayout(e.target.value)}
@@ -1718,19 +1888,26 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
               disabled={
                 busy ||
                 !!blocked ||
+                evidence.blocking ||
+                (authority && !authority.within) ||
                 (softFailed.length > 0 && !overrideReason.trim()) ||
-                (missingEvidence.length > 0 && !evidenceReason.trim()) ||
+                (evidence.waivable && !evidenceReason.trim()) ||
                 (breakGlass && !fourEyesReason.trim()) ||
                 decisionReason.trim().length < 5 ||
                 (needsExclusionNote && exclusionNote.trim().length < 5)
               }
               title={
                 blocked ||
+                (evidence.blocking
+                  ? "Required evidence is not on file: " + missingEvidence.join(", ")
+                  : authority && !authority.within
+                    ? "Above your approval limit: refer it to a higher authority"
+                    : null) ||
                 (decisionReason.trim().length < 5
                   ? "Give the reason for the approval first (at least 5 characters)"
                   : softFailed.length > 0 && !overrideReason.trim()
                   ? "Enter the reason for approving first"
-                  : missingEvidence.length > 0 && !evidenceReason.trim()
+                  : evidence.waivable && !evidenceReason.trim()
                     ? "Enter the reason for approving without the required evidence first"
                     : breakGlass && !fourEyesReason.trim()
                       ? "Enter the break-glass override reason first"
@@ -1889,20 +2066,48 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
           {approveError}
         </p>
       )}
-      {/* NS-SH10-003: beyond the approver's limit, the claim is referred up with the authority it needs. */}
+      {/* Why an action open from this state is closed to you (NS-23/24): four-eyes, separate payout release, an
+          unverified payee. The approval limit has its own line above. */}
+      {["approve", "pay"].map((action) => {
+        const why = blockedReason(c, action);
+        const permission = action === "approve" ? "APPROVE_CLAIM" : "SETTLE_CLAIM";
+        if (!why || !legal(c, action) || !holds(profile, permission)) return null;
+        if (action === "approve" && authority && !authority.within) return null;
+        return (
+          <p key={action} className="muted small" role="status">
+            {action === "approve" ? "Approve: " : "Payout: "}
+            {why}
+          </p>
+        );
+      })}
+      {/* NS-26: beyond the approver's limit, the claim is referred up with the authority it needs, and waits in the
+          higher-authority queue for an approver whose limit covers it. */}
       {c.referredLimit != null && (
-        <p className="notice" role="status">
-          Referred to a higher authority: needs approval authority of at least {money(c.referredLimit)}
-          {c.referralNote ? " · " + c.referralNote : ""}.
-        </p>
+        <div className="notice" role="status">
+          <ShieldAlert size={18} aria-hidden="true" />
+          <p>
+            <strong>Referred to a higher authority</strong>
+            {c.referredBy ? " by " + c.referredBy : ""}
+            {c.referredAt ? " on " + formatWhen(c.referredAt) : ""}: needs approval authority of at least{" "}
+            {money(c.referredLimit)}
+            {c.referralNote ? " · " + c.referralNote : ""}. It is in the approval queue for someone whose limit covers
+            it.
+          </p>
+        </div>
       )}
-      {can("refer-up") && holds(profile, "APPROVE_CLAIM") && approveError.includes("refer it up") && (
+      {can("refer-up") && holds(profile, "APPROVE_CLAIM") && (
         <div className="detail-actions">
           <ReasonAction
             label="Refer to a higher authority"
             busy={busy}
-            placeholder="Why it is referred, e.g. above my approval limit"
-            onConfirm={(reason) => call("/refer-up", { method: "POST", body: { reason } }, c.id + " is referred up.")}
+            placeholder="Why it is referred, e.g. above my approval limit of BWP 50,000"
+            onConfirm={(reason) =>
+              call(
+                "/refer-up",
+                { method: "POST", body: { reason } },
+                c.id + " is referred to a higher authority and is in their approval queue.",
+              )
+            }
           />
         </div>
       )}
@@ -2080,6 +2285,7 @@ function ApprovalSummary({
   evidenceReason,
   breakGlass,
   fourEyesReason,
+  authority,
 }) {
   const payee = c.payee || {};
   const left = (limit, used) => (limit == null || used == null ? null : Number(limit) - Number(used));
@@ -2135,9 +2341,16 @@ function ApprovalSummary({
           )}
         </li>
         <li className={breakGlass ? "missing" : "received"}>
-          Four-eyes: {c.recommendedBy ? "assessed by " + c.recommendedBy : "not assessed"}
+          Four-eyes: {c.recommendedBy ? "recommended by " + c.recommendedBy : "not assessed"}
+          {c.recommendedAmount != null && <small>recommended {money(c.recommendedAmount)}</small>}
           {breakGlass && <small>break-glass override · reason: {fourEyesReason || "—"}</small>}
         </li>
+        {authority && (
+          <li className={authority.within ? "received" : "missing"}>
+            Your approval limit: {authority.unlimited ? "unlimited" : money(authority.limit)}
+          </li>
+        )}
+        <li className="received">The payout is sent by someone other than you once it is approved.</li>
       </ul>
     </div>
   );
