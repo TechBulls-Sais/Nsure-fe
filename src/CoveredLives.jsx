@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { request } from "./api";
-import { money, CURRENCY } from "./data";
+import { money, formatMoney } from "./data";
 import "./covered-lives.css";
 import { todayIso } from "./data";
 import { quoteKey, quoteMatches } from "./newBusiness/quoteState.js";
@@ -77,7 +77,7 @@ export function useLifeQuote(session, path, body, enabled) {
 
 // Per-life rates and their totals are quoted to the thebe, even when a rate happens to be whole pula.
 function premium(value) {
-  return CURRENCY + " " + Number(value || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return formatMoney(Number(value || 0), { cents: "always" });
 }
 
 function ageRange(rule) {

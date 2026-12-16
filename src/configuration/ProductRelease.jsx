@@ -2,7 +2,7 @@ import React, { useRef, useState } from "react";
 import { CheckCircle2, Download, FileUp, Play, Rocket, RotateCcw, Send, ShieldOff, XCircle } from "lucide-react";
 import { request } from "../api";
 import { Badge, Button, DataTable, Dialog, ErrorNote, Field, FormGrid, can, useAction, useResource, when } from "../ui/workspace";
-import { CURRENCY } from "../data";
+import { CURRENCY, formatMoney } from "../data";
 import { todayIso } from "../data";
 import { signableFunctions, signOffPayload, signOffRows, signOffSummary, functionLabel } from "./signoffs";
 import { blockedReason, checklistVerdict, contentVersions, planChangeRows, planChangeSummary, releaseButtons, versionLabel } from "./release";
@@ -25,7 +25,7 @@ export function ConfigStatus({ value }) {
   return <Badge tone={STATUS_TONE[value]}>{value}</Badge>;
 }
 
-const pula = (v) => (v == null ? "Refused" : CURRENCY + " " + Number(v).toLocaleString("en-GB", { minimumFractionDigits: 2 }));
+const pula = (v) => (v == null ? "Refused" : formatMoney(v, { cents: "always" }));
 
 function download(name, data) {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });

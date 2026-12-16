@@ -1,6 +1,7 @@
 // Nsure 07 (NS-20, NS-32): what a premium confirmation shows and sends. Pure functions, so the rules the screens
 // follow are tested without a browser. The server enforces every rule again; the screen only shows what will
 // happen and never guesses an amount, a period or a method.
+import { formatMoney } from "../data.js";
 
 /** The pattern the server accepts for a staff payment reference (receipt, EFT or wallet transaction number). */
 export const REFERENCE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ./_:#-]{2,59}$/;
@@ -89,9 +90,7 @@ const PURPOSE = { FIRST_PREMIUM: "first premium", RENEWAL: "renewal", REINSTATEM
 /** The lines of the confirmation: amount, method, reference, the period it pays for and the paid-to dates. */
 /** The amount with its currency once, e.g. "BWP 250" or "BWP 312.50". */
 export function amountText(quote) {
-  const amount = Number(quote?.amountDue ?? 0);
-  const digits = Number.isInteger(amount) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
-  return (quote?.currency || "") + " " + amount.toLocaleString("en-GB", digits);
+  return formatMoney(Number(quote?.amountDue ?? 0), { currency: quote?.currency });
 }
 
 export function confirmationLines(quote, form = {}, { date = (v) => v } = {}) {

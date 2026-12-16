@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { fetchFile, newIdempotencyKey, request, uploadFile } from "./api";
-import { money, formatWhen } from "./data";
+import { money, formatDateTime } from "./data";
 import { useConfirm } from "./ui/overlay";
 import { can as holds } from "./ui/workspace";
 import { PayoutInstructions } from "./PayoutInstructions";
@@ -146,16 +146,8 @@ function Item({ label, value }) {
 }
 
 function formatDate(value) {
-  if (!value) return "";
-  // A time is shown on the insurer's clock (Botswana time); a bare date is shown as that date.
-  return (
-    formatWhen(value, {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      ...(value.length > 10 ? { hour: "2-digit", minute: "2-digit" } : {}),
-    }) || value
-  );
+  // NS-33: a time on the insurer's clock (Botswana time); a date-only value as that date, never shifted.
+  return formatDateTime(value, "");
 }
 export { formatDate };
 
@@ -1509,7 +1501,7 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
             {payee.verified
               ? "Verified" +
                 (payee.verifiedBy ? " by " + payee.verifiedBy : "") +
-                (c.payeeVerifiedAt ? " · " + formatWhen(c.payeeVerifiedAt) : "")
+                (c.payeeVerifiedAt ? " · " + formatDateTime(c.payeeVerifiedAt) : "")
               : "Not verified"}
           </span>
         </div>
@@ -2088,7 +2080,7 @@ export function ClaimWorkflowPanel({ session, claim: c, profile, onUpdated, noti
           <p>
             <strong>Referred to a higher authority</strong>
             {c.referredBy ? " by " + c.referredBy : ""}
-            {c.referredAt ? " on " + formatWhen(c.referredAt) : ""}: needs approval authority of at least{" "}
+            {c.referredAt ? " on " + formatDateTime(c.referredAt) : ""}: needs approval authority of at least{" "}
             {money(c.referredLimit)}
             {c.referralNote ? " · " + c.referralNote : ""}. It is in the approval queue for someone whose limit covers
             it.

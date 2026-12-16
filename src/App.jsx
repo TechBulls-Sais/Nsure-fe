@@ -143,7 +143,7 @@ const Icons = {
   Wallet,
   X,
 };
-import { money, initials, CURRENCY, formatWhen } from "./data";
+import { money, initials, CURRENCY, formatDateTime, formatDay } from "./data";
 import ProductConfig from "./ProductConfig";
 import RateTables from "./RateTables";
 import { closeSession, fetchFile, openSession, request, setUnauthorizedHandler, uploadFile, verifySignInCode } from "./api";
@@ -2340,7 +2340,7 @@ export default function App() {
                   (grant) =>
                     grant.permission +
                     " until " +
-                    formatWhen(grant.expiresAt, { dateStyle: "medium", timeStyle: "short" }) +
+                    formatDateTime(grant.expiresAt) +
                     " (granted by " +
                     grant.grantedBy +
                     ")",
@@ -3580,14 +3580,7 @@ function tierOptionLabel(tier, product) {
   return tier.name + " · " + money(tier.cover) + unit + " · " + price;
 }
 function formatDob(value) {
-  if (!value) return "-";
-  const [y, m, d] = value.split("-").map(Number);
-  if (!y || !m || !d) return value;
-  return new Date(y, m - 1, d).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+  return formatDay(value, "-");
 }
 // Today's date in the insurer's business timezone (GET /public/config), e.g. "17 November 2026".
 function todayLabel(timeZone) {
@@ -4316,7 +4309,7 @@ function InviteSent({ invite, customer, onClose }) {
             <>
               {customer?.name || "The customer"} gets a one-time link by {invite.channel === "SMS" ? "SMS" : "email"}{" "}
               at <strong>{invite.sentTo}</strong> to choose their own password for <strong>{invite.username}</strong>.
-              It works once and expires {formatWhen(invite.expiresAt, { dateStyle: "medium", timeStyle: "short" })}.
+              It works once and expires {formatDateTime(invite.expiresAt)}.
             </>
           )}
         </p>

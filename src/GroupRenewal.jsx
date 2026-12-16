@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Check, FileSignature, RefreshCw, Scale } from "lucide-react";
 import { request } from "./api";
+import { formatDay } from "./data";
 import { Badge, Button, DataTable, ErrorNote, Field, FormGrid, Panel, can, pula, useAction, useResource, when } from "./ui/workspace";
 
 // Scheme renewal (GL05): review of the expiring year's census and claims experience, quotation versions negotiated with
@@ -12,8 +13,7 @@ const label = (value) =>
     .toLowerCase()
     .replace(/_/g, " ")
     .replace(/^\w/, (c) => c.toUpperCase());
-const day = (value) =>
-  value ? new Date(value + "T00:00:00").toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+const day = (value) => formatDay(value);
 const pct = (value) => (value === null || value === undefined ? "—" : `${Number(value) > 0 ? "+" : ""}${Number(value).toFixed(2)}%`);
 const inlineErrors = (notify) => (message, tone) => {
   if (tone !== "error") notify?.(message, tone);

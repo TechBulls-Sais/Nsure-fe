@@ -16,7 +16,7 @@ import { request } from "../api";
 import { useTheme } from "./theme";
 import "./workspace.css";
 import "./kit.css";
-import { CURRENCY, formatWhen } from "../data";
+import { formatDateTime, formatMoney } from "../data";
 
 export { Dialog, Drawer, useConfirm } from "./overlay";
 
@@ -45,16 +45,11 @@ const LEGACY_FLAGS = {
 export const can = (profile, code) =>
   Boolean(profile?.permissions?.includes(code) || (LEGACY_FLAGS[code] && profile?.[LEGACY_FLAGS[code]]));
 
-export const pula = (value) =>
-  CURRENCY + " " +
-  Number(value || 0).toLocaleString("en-GB", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+export const pula = (value) => formatMoney(Number(value || 0), { cents: "always" });
 
 // A recorded-at time from the API, shown on the insurer's clock (Botswana time), whatever the browser's zone.
-export const when = (value) =>
-  formatWhen(value, { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) || "—";
+// A date-only value (due, paid-to, effective date) shows just its date (NS-33).
+export const when = (value) => formatDateTime(value);
 
 export function Heading({ eyebrow = "NSURE LIFE", title, subtitle, children }) {
   return (

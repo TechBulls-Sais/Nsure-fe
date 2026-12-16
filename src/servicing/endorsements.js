@@ -1,6 +1,7 @@
 // Nsure 08 (NS-29, NS-30, NS-31, NS-27): what the endorsement and renewal screens offer and when they let a person
 // confirm. The server enforces every rule (product-scoped plans, custom cover limits, preview binding, underwriting and
 // independent approval, consent); these helpers only keep the screen from offering what the server would refuse.
+import { formatMoney } from "../data.js";
 
 /** Readable names for endorsement types, used when the server's own labels have not loaded. */
 export const TYPE_LABEL = {
@@ -115,7 +116,8 @@ export function confirmBody(form, preview) {
   return { ...endorsementBody(form), previewRef: preview.previewRef };
 }
 
-const money = (v) => (v == null ? "—" : Number(v).toLocaleString("en-BW", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+// NS-34: with the currency code, as everywhere else ("BWP 337.50"), not a bare number.
+const money = (v) => formatMoney(v, { cents: "always" });
 
 /** NS-30: old and new values side by side, with the loading kept and who must act before it applies. */
 export function comparisonRows(preview) {

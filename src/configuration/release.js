@@ -4,7 +4,7 @@
 // which actions this user may take (`permittedActions`) with the reasons for the others (`blockedActions`). These
 // helpers only turn that answer into buttons, hints and rows. They never widen it.
 
-import { todayIso } from "../data.js";
+import { formatMoney, todayIso } from "../data.js";
 
 /** The lifecycle actions the release drawer can show, in display order. */
 export const RELEASE_ACTIONS = ["submit", "impactReview", "approve", "activate", "reject", "withdraw"];
@@ -53,7 +53,7 @@ export function checklistVerdict(checklist) {
   return c.passed ? "The checklist passes: submit it for review." : "Approval and activation are refused until every blocking item passes.";
 }
 
-const amountText = (currency, v) => (v == null ? "—" : currency + " " + Number(v).toLocaleString("en-GB"));
+const amountText = (currency, v) => formatMoney(v, { currency });
 const ratesText = (t) => (!t ? "—" : t.rateTable ? "Rate table " + t.rateTable + (t.rateVersion ? " (" + t.rateVersion + ")" : " (no published version)") : "Flat premium");
 
 /**

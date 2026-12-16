@@ -46,7 +46,7 @@ import RenewalTab from "./GroupRenewal";
 import GroupCreditTab from "./GroupCredit";
 import { ActivationWizard, openPdf } from "./GroupLife";
 import { CURRENCY } from "./data";
-import { todayIso } from "./data";
+import { formatDay, todayIso } from "./data";
 
 // Group administration (GL01-GL05): schemes and benefit categories, members as cover episodes with underwriting of
 // cover above the free-cover limit, staged census batches with an explicit commit, and monthly scheme billing.
@@ -73,14 +73,7 @@ const label = (value) =>
     .replace(/_/g, " ")
     .replace(/^\w/, (c) => c.toUpperCase());
 
-const day = (value) =>
-  value
-    ? new Date(value + "T00:00:00").toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      })
-    : "—";
+const day = (value) => formatDay(value);
 
 const number = (value, digits = 0) =>
   value === null || value === undefined || value === ""
