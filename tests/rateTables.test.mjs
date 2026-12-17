@@ -7,6 +7,7 @@ import {
   approveBody,
   createPayload,
   createProblems,
+  creatablePlanLabel,
   creatablePlans,
   earliestEffective,
   effectiveError,
@@ -107,7 +108,7 @@ test("NS-09: only plans without a rate table can get a new one", () => {
   ];
   const tables = [{ product: "Family Funeral", plan: "Bronze" }];
   assert.deepEqual(creatablePlans(products, tables), [
-    { product: "QA Term Shield", plan: "Standard", cover: 100000, lives: ["Main Insured", "Spouse"] },
+    { key: "QA Term Shield\u0000Standard", product: "QA Term Shield", plan: "Standard", cover: 100000, lives: ["Main Insured", "Spouse"] },
   ]);
 });
 
@@ -167,4 +168,54 @@ test("NS-09: the list says a new table is only a draft, and the page posts to th
   const page = source("RateTables.jsx");
   assert.match(page, /request\(session, "\/admin\/rate-tables", \{\s*method: "POST"/);
   assert.match(page, /can\(profile, "CREATE_RATE_TABLE"\)/);
+});
+
+// ── SCRUM-48: no way to create the first rate table of a new individual product ─────────────────
+
+test("SCRUM-48: the plan of an unreleased configuration may be rate-priced before its release", () => {
+  const products = [{ name: "Family Funeral", tiers: [{ name: "Bronze", cover: 25000, lives: [] }] }];
+  const tables = [{ product: "Family Funeral", plan: "Bronze" }];
+  const configs = [
+    // CFG-004: a new individual product and plan, not released.
+    { id: "CFG-004", name: "QA Individual Shield", sellsAs: "QA Individual Shield", sellsAsPlan: "Classic",
+      cover: 500000, minAge: 18, maxAge: 65, published: false },
+    // Released: its plan is on sale, so it is offered (or not) as a catalogue plan.
+    { id: "CFG-001", name: "Family Funeral", sellsAs: "Family Funeral", sellsAsPlan: "Bronze", cover: 25000, published: true },
+    // A draft change to a plan on sale: that plan's own table applies.
+    { id: "CFG-007", name: "Family Funeral", sellsAs: "Family Funeral", sellsAsPlan: "Bronze", cover: 25000, published: false },
+  ];
+  const plans = creatablePlans(products, tables, configs);
+  assert.deepEqual(plans, [
+    {
+      key: "QA Individual Shield\u0000Classic\u0000CFG-004",
+      product: "QA Individual Shield",
+      plan: "Classic",
+      cover: 500000,
+      lives: ["Main Insured"],
+      configuration: "CFG-004",
+      ages: [18, 65],
+    },
+  ]);
+  assert.equal(creatablePlanLabel(plans[0]), "QA Individual Shield – Classic · not released yet (CFG-004)");
+  // Once it has a table, it is not offered again.
+  assert.deepEqual(creatablePlans(products, [...tables, { product: "QA Individual Shield", plan: "Classic" }], configs), []);
+  // The request names the configuration the table prices.
+  const body = createPayload(
+    {
+      product: "QA Individual Shield",
+      plan: "Classic",
+      configuration: "CFG-004",
+      coverBasis: "500000",
+      mode: "grid",
+      lifeTypes: ["Main Insured"],
+      bands: [{ ageFrom: "18", ageTo: "65", premiums: { "Main Insured": "42.50" } }],
+    },
+    "BWP",
+  );
+  assert.equal(body.configuration, "CFG-004");
+  assert.equal(body.rows[0].coverAmount, 500000);
+  assert.equal(createPayload({ product: "P", plan: "S", coverBasis: "1", mode: "grid" }, "BWP").configuration, undefined);
+  const screen = source("RateTables.jsx");
+  assert.match(screen, /\/portfolio\/product-configs/);
+  assert.match(screen, /unreleasedConfiguration/);
 });

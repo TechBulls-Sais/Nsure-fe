@@ -225,7 +225,7 @@ export default function ProductConfig({ session, products = [], profile, records
       if (!(Number(editing.premium) > 0))
         e.premium = "Enter a premium greater than zero.";
       if (editing.rateTableRef) {
-        const own = rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan);
+        const own = rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan, editing.id);
         const chosen = own.find((t) => t.ref === editing.rateTableRef);
         if (!chosen && rateTables.length)
           e.rateTableRef = editing.rateTableRef + " is not a rate table of " + (editing.catalogueProduct || editing.name) + " – " + (editing.plan || "Standard") + ".";
@@ -932,7 +932,11 @@ export default function ProductConfig({ session, products = [], profile, records
                       (editing.catalogueProduct || editing.name || "this product") +
                       " – " +
                       (editing.plan || "Standard") +
-                      ". None: the flat premium above."
+                      ". None: the flat premium above." +
+                      (rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan, editing.id).length
+                        ? ""
+                        : " A plan not on sale yet can be rate-priced before its release: save this draft, then" +
+                          " create its table under Rate tables.")
                     }
                   >
                     <Select
@@ -941,13 +945,13 @@ export default function ProductConfig({ session, products = [], profile, records
                       onChange={(e) => update("rateTableRef", e.target.value === "FLAT" ? "" : e.target.value)}
                     >
                       <option value="FLAT">None · flat premium</option>
-                      {rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan).map((t) => (
+                      {rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan, editing.id).map((t) => (
                         <option key={t.ref} value={t.ref}>
                           {t.ref + " · " + t.title + (t.coverBasis?.length ? " · priced for " + t.coverBasis.map((b) => amount(b)).join(" / ") : "") + (t.version ? "" : " · no published version")}
                         </option>
                       ))}
                       {editing.rateTableRef &&
-                        !rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan).some((t) => t.ref === editing.rateTableRef) && (
+                        !rateTableChoices(rateTables, editing.catalogueProduct || editing.name, editing.plan, editing.id).some((t) => t.ref === editing.rateTableRef) && (
                           <option value={editing.rateTableRef}>{editing.rateTableRef + " · not a rate table of this plan"}</option>
                         )}
                     </Select>

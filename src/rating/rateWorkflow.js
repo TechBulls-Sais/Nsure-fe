@@ -111,14 +111,21 @@ export function noticeError({ evidenceRef, issuedOn } = {}, version, today) {
   return "";
 }
 
-/** The plans a new table may be created for: existing plans that have no rate table yet. */
-export function creatablePlans(products, tables) {
+/**
+ * The plans a new table may be created for: existing plans that have no rate table yet and (SCRUM-48) the plans of
+ * product configurations not released yet, which do not exist until their release. An unreleased plan covers only
+ * the main insured, at its configuration's entry ages; its key names the configuration.
+ */
+export function creatablePlans(products, tables, configs = [], mainLifeType = "Main Insured") {
   const taken = new Set((tables || []).map((t) => t.product + "\u0000" + t.plan));
+  const onSale = new Set();
   const out = [];
   for (const product of products || []) {
     for (const tier of product.tiers || []) {
+      onSale.add(product.name + "\u0000" + tier.name);
       if (taken.has(product.name + "\u0000" + tier.name)) continue;
       out.push({
+        key: product.name + "\u0000" + tier.name,
         product: product.name,
         plan: tier.name,
         cover: tier.cover,
@@ -126,7 +133,30 @@ export function creatablePlans(products, tables) {
       });
     }
   }
+  for (const config of configs || []) {
+    if (config.published) continue;
+    const product = config.sellsAs || config.catalogueProduct || config.name;
+    const plan = config.sellsAsPlan || config.plan || "Standard";
+    const name = product + "\u0000" + plan;
+    if (!product || onSale.has(name) || taken.has(name)) continue;
+    out.push({
+      key: name + "\u0000" + config.id,
+      product,
+      plan,
+      cover: config.cover,
+      lives: [mainLifeType],
+      configuration: config.id,
+      ages: [config.minAge, config.maxAge],
+    });
+  }
   return out;
+}
+
+/** The picker's label for a plan a new table may price. */
+export function creatablePlanLabel(plan) {
+  if (!plan) return "";
+  const name = plan.product + " – " + plan.plan;
+  return plan.configuration ? name + " · not released yet (" + plan.configuration + ")" : name;
 }
 
 const money = (text) => /^\d+(\.\d{1,2})?$/.test(String(text ?? "").trim());
@@ -187,6 +217,8 @@ export function createPayload(form, currency, mainLifeType = "Main Insured") {
     currency,
     coverBasis: Number(f.coverBasis),
   };
+  // SCRUM-48: the unreleased configuration whose plan the table prices.
+  if (f.configuration) body.configuration = f.configuration;
   if (f.mode === "csv") return { ...body, csv: String(f.csv || "") };
   const rows = [];
   for (const band of f.bands || []) {

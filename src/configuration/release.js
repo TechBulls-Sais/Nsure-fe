@@ -96,11 +96,19 @@ export function effectiveDateError(value, { previous = null, today = todayIso() 
   return "";
 }
 
-/** NS-07: only the rate tables of the plan the configuration is sold as (the server refuses any other). */
-export function rateTableChoices(options, product, plan) {
+/**
+ * NS-07: only the rate tables of the plan the configuration is sold as (the server refuses any other). SCRUM-48: a
+ * table created for a plan not released yet belongs to the configuration it was created for, so only that one.
+ */
+export function rateTableChoices(options, product, plan, configuration) {
   const planName = (plan || "").trim() || "Standard";
   const productName = (product || "").trim();
-  return (options || []).filter((o) => o.product === productName && o.plan === planName);
+  return (options || []).filter(
+    (o) =>
+      o.product === productName &&
+      o.plan === planName &&
+      (!o.unreleasedConfiguration || o.unreleasedConfiguration === configuration),
+  );
 }
 
 /** NS-02: a rate table is priced for a cover; offering a different cover at those rates is refused on save. */
