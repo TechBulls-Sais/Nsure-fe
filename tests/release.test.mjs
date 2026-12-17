@@ -188,3 +188,17 @@ test("NS-08: list, drawer and history show one content version with its status c
   assert.deepEqual(versions[0].statuses, ["Draft", "In review", "Approved", "Active"]);
   assert.doesNotMatch(source("ProductConfig.jsx"), /\(editing\.version \|\| 1\) \+ 1/);
 });
+
+// ── SCRUM-48: a new product's plan priced from a table created before its release ───────────────
+
+test("SCRUM-48: a table for an unreleased plan is offered only to the configuration it was created for", () => {
+  const tables = [
+    { ref: "RT-00001", product: "Family Funeral", plan: "Bronze" },
+    { ref: "RT-00009", product: "QA Individual Shield", plan: "Classic", unreleasedConfiguration: "CFG-004" },
+  ];
+  assert.deepEqual(rateTableChoices(tables, "QA Individual Shield", "Classic", "CFG-004").map((t) => t.ref), ["RT-00009"]);
+  assert.deepEqual(rateTableChoices(tables, "QA Individual Shield", "Classic", "CFG-005").map((t) => t.ref), []);
+  // Another plan's table still is not offered.
+  assert.deepEqual(rateTableChoices(tables, "Family Funeral", "Bronze", "CFG-004").map((t) => t.ref), ["RT-00001"]);
+  assert.match(source("ProductConfig.jsx"), /editing\.plan, editing\.id\)/);
+});

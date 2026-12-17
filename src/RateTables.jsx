@@ -32,6 +32,7 @@ import {
   approveBody,
   createPayload,
   createProblems,
+  creatablePlanLabel,
   creatablePlans,
   earliestEffective,
   effectiveError,
@@ -274,11 +275,14 @@ export default function RateTables({ session, notify, profile }) {
                   <td>
                     <button className="rt-link" onClick={() => setOpenRef(t.ref)}>
                       <strong>{t.title}</strong>
-                      <small>{t.ref}</small>
+                      <small>
+                        {t.ref}
+                        {t.unreleasedConfiguration ? " · plan not released yet (" + t.unreleasedConfiguration + ")" : ""}
+                      </small>
                     </button>
                   </td>
                   <td>
-                    <span className="rt-type">{t.productType || "—"}</span>
+                    <span className="rt-type">{t.productType || (t.unreleasedConfiguration ? "New product" : "—")}</span>
                   </td>
                   <td>
                     {pula(t.planCover)}
@@ -623,12 +627,20 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
             <ArrowLeft size={15} /> All rate tables
           </button>
           <h1>{table.title}</h1>
-          <p className="subtitle">
-            {table.ref} · {table.productType || "Product"} · {table.plan} plan cover{" "}
-            {pula(table.planCover)}
-            {table.coverUnit ? " / " + table.coverUnit : ""} · flat premium without this table {CURRENCY}{" "}
-            {table.flatPremium}/mo
-          </p>
+          {table.unreleasedConfiguration ? (
+            <p className="subtitle">
+              {table.ref} · {table.plan} plan, not released yet: {table.unreleasedConfiguration} releases it with cover{" "}
+              {pula(table.planCover)}. Once approved, name {table.ref} as its rate table; the release puts the plan on
+              sale priced from it.
+            </p>
+          ) : (
+            <p className="subtitle">
+              {table.ref} · {table.productType || "Product"} · {table.plan} plan cover{" "}
+              {pula(table.planCover)}
+              {table.coverUnit ? " / " + table.coverUnit : ""} · flat premium without this table {CURRENCY}{" "}
+              {table.flatPremium}/mo
+            </p>
+          )}
         </div>
         <div className="heading-actions">
           {canRead && (
@@ -688,6 +700,7 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
         inFlight={inFlight}
         editable={editable}
         flatPremium={table.flatPremium}
+        unreleased={table.unreleasedConfiguration}
         onOpen={(v) => load(v.current ? undefined : v.versionNo)}
       />
 
@@ -1057,7 +1070,9 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
             const failed = await step("approve", body, (data) => {
               const v = data.versions.find((x) => x.versionNo === shown.versionNo);
               return v?.status === "PUBLISHED"
-                ? shown.label + " is published. It prices new quotes and policies from today."
+                ? data.unreleasedConfiguration
+                  ? shown.label + " is published. It prices the plan once " + data.unreleasedConfiguration + " releases it."
+                  : shown.label + " is published. It prices new quotes and policies from today."
                 : shown.label + " is approved and scheduled to take effect on " + day(v?.effectiveFrom) + ".";
             });
             if (!failed) setDialog(null);
@@ -1123,10 +1138,13 @@ function RateTableDetail({ session, notify, profile, reference, onBack }) {
 }
 
 /** What the shown version is, and that only the published one is the live price. */
-function VersionBanner({ shown, live, openDraft, inFlight, editable, flatPremium, onOpen }) {
-  const pricedBy = live
-    ? "Quotes and policies are priced from " + live.label + " (live)."
-    : "No version is published yet, so this plan is priced at its flat premium (" + CURRENCY + " " + flatPremium + "/mo).";
+function VersionBanner({ shown, live, openDraft, inFlight, editable, flatPremium, unreleased, onOpen }) {
+  // SCRUM-48: a table for a plan not on sale yet prices nothing until its configuration's release.
+  const pricedBy = unreleased
+    ? "The plan is not on sale yet: " + unreleased + " releases it, priced from this table's published version."
+    : live
+      ? "Quotes and policies are priced from " + live.label + " (live)."
+      : "No version is published yet, so this plan is priced at its flat premium (" + CURRENCY + " " + flatPremium + "/mo).";
   let tone = "info";
   let title = "";
   let body = "";
@@ -1141,6 +1159,7 @@ function VersionBanner({ shown, live, openDraft, inFlight, editable, flatPremium
       day(shown.validFrom) +
       (shown.approvedBy ? ", approved by " + shown.approvedBy : "") +
       "." +
+      (unreleased ? " " + pricedBy : "") +
       (editable ? " Editing starts a draft; the live price changes only when a draft is approved and published." : "");
   } else if (shown.status === "DRAFT") {
     tone = "draft";
@@ -1578,9 +1597,12 @@ function CreateTableDialog({ session, tables, onClose, onCreated }) {
   const [products, setProducts] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [configs, setConfigs] = useState([]);
   const [form, setForm] = useState({
+    key: "",
     product: "",
     plan: "",
+    configuration: "",
     coverBasis: "",
     mode: "grid",
     csv: "",
@@ -1592,16 +1614,23 @@ function CreateTableDialog({ session, tables, onClose, onCreated }) {
     request(session, "/portfolio/products")
       .then(({ data }) => setProducts(data || []))
       .catch((e) => setError(e.message));
+    // SCRUM-48: plans of configurations not released yet may be rate-priced before their release. Someone who cannot
+    // read configurations still sees the plans on sale.
+    request(session, "/portfolio/product-configs")
+      .then(({ data }) => setConfigs(data || []))
+      .catch(() => setConfigs([]));
   }, []);
-  const plans = useMemo(() => creatablePlans(products, tables), [products, tables]);
-  const choice = plans.find((p) => p.product === form.product && p.plan === form.plan);
   const main = "Main Insured";
+  const plans = useMemo(() => creatablePlans(products, tables, configs, main), [products, tables, configs]);
+  const choice = plans.find((p) => p.key === form.key);
   const problems = createProblems(form, main);
   const choose = (value) => {
-    const [product, plan] = value.split("\u0000");
-    const picked = plans.find((p) => p.product === product && p.plan === plan);
+    const picked = plans.find((p) => p.key === value);
+    const [product, plan] = picked ? [picked.product, picked.plan] : [];
     setForm((f) => ({
       ...f,
+      key: picked ? picked.key : "",
+      configuration: picked?.configuration || "",
       product: product || "",
       plan: plan || "",
       coverBasis: picked ? String(picked.cover) : "",
@@ -1656,16 +1685,25 @@ function CreateTableDialog({ session, tables, onClose, onCreated }) {
       }
     >
       <div className="rt-dialog-grid">
-        <Field label="Product and plan" hint={products && !plans.length ? "Every plan already has a rate table." : undefined}>
-          <select
-            className="input"
-            value={form.product ? form.product + "\u0000" + form.plan : ""}
-            onChange={(e) => choose(e.target.value)}
-          >
+        <Field
+          label="Product and plan"
+          hint={
+            products && !plans.length
+              ? "Every plan already has a rate table."
+              : choice?.configuration
+                ? "Not on sale yet: " +
+                  choice.configuration +
+                  " releases it. Its rates price the main insured, ages " +
+                  choice.ages.join("–") +
+                  "; the release puts the plan on sale with this table."
+                : undefined
+          }
+        >
+          <select className="input" value={form.key} onChange={(e) => choose(e.target.value)}>
             <option value="">{products ? "Choose a plan…" : "Loading plans…"}</option>
             {plans.map((p) => (
-              <option key={p.product + "/" + p.plan} value={p.product + "\u0000" + p.plan}>
-                {p.product} – {p.plan}
+              <option key={p.key} value={p.key}>
+                {creatablePlanLabel(p)}
               </option>
             ))}
           </select>
@@ -1673,7 +1711,16 @@ function CreateTableDialog({ session, tables, onClose, onCreated }) {
         <Field label="Currency" hint="The installation's currency.">
           <input className="input" value={CURRENCY} readOnly />
         </Field>
-        <Field label="Cover basis (main insured)" hint={choice ? "The plan sells " + pula(choice.cover) + " today." : undefined}>
+        <Field
+          label="Cover basis (main insured)"
+          hint={
+            choice
+              ? choice.configuration
+                ? choice.configuration + " offers cover of " + pula(choice.cover) + "."
+                : "The plan sells " + pula(choice.cover) + " today."
+              : undefined
+          }
+        >
           <input
             className="input"
             inputMode="decimal"
