@@ -24,7 +24,7 @@ import { StepReveal, BorderBeam } from "./ui/animated";
 import { can } from "./ui/workspace";
 import { request } from "./api";
 import { ConfigStatus, ImportPackageButton, ReleaseDrawer } from "./configuration/ProductRelease";
-import { CURRENCY, todayIso } from "./data";
+import { CURRENCY, formatMoney, todayIso } from "./data";
 import {
   configPayload,
   coverBasisError,
@@ -86,7 +86,7 @@ function Field({ label, children, hint }) {
 function Status({ value }) {
   return <ConfigStatus value={value} />;
 }
-const amount = (v, c = CURRENCY) => c + " " + Number(v).toLocaleString("en-GB");
+const amount = (v, c = CURRENCY) => formatMoney(v, { currency: c });
 
 export default function ProductConfig({ session, products = [], profile, records, setRecords, notify, onSaveRecord }) {
   // The typed rule catalogue (NS-SH02-001/005): type, unit, range or values, and the owner of each rule.

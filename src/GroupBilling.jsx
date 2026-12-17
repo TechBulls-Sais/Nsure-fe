@@ -3,7 +3,7 @@ import { Check, HandCoins, ShieldAlert } from "lucide-react";
 import { request } from "./api";
 import { Badge, Button, DataTable, Drawer, ErrorNote, Field, FormGrid, Panel, can, pula, useAction, useResource, when } from "./ui/workspace";
 import { CURRENCY } from "./data";
-import { todayIso } from "./data";
+import { formatDay, todayIso } from "./data";
 
 // Group billing and membership pieces (GL04/GL05): held census rows and their review, member cover history,
 // supplementary adjustments on an invoice, the sponsor account (lump-sum payments, held money, exceptions, arrears
@@ -14,8 +14,7 @@ const label = (value) =>
     .toLowerCase()
     .replace(/_/g, " ")
     .replace(/^\w/, (c) => c.toUpperCase());
-const day = (value) =>
-  value ? new Date(value + "T00:00:00").toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+const day = (value) => formatDay(value);
 const inlineErrors = (notify) => (message, tone) => {
   if (tone !== "error") notify?.(message, tone);
 };

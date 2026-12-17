@@ -26,7 +26,7 @@ import {
 import { fetchFile, request } from "./api";
 import { Button, Dialog, Field, can, when } from "./ui/workspace";
 import "./rate-tables.css";
-import { CURRENCY, todayIso } from "./data";
+import { CURRENCY, formatDay, formatMoney, todayIso } from "./data";
 import {
   NOTICE_CHANNELS,
   approveBody,
@@ -55,18 +55,12 @@ const amount = (value) =>
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       });
-const pula = (value) => CURRENCY + " " + Number(value || 0).toLocaleString("en-GB");
-const pula2 = (value) => CURRENCY + " " + amount(value);
+const pula = (value) => formatMoney(Number(value || 0));
+const pula2 = (value) => formatMoney(value, { cents: "always" });
 const pct = (value) =>
   value === null || value === undefined ? "—" : (Number(value) > 0 ? "+" : "") + amount(value) + "%";
-const day = (value) =>
-  value
-    ? new Date(String(value).slice(0, 10) + "T00:00:00").toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      })
-    : "";
+// NS-33: a time shows the business date it falls on (not its UTC date); a date-only value shows as it is.
+const day = (value) => formatDay(value, "");
 // The insurer's business date (Africa/Gaborone), as the server counts notice and effective dates.
 const today = () => todayIso();
 

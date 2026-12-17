@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, CircleAlert, Send, Wallet } from "lucide-react";
 import { newIdempotencyKey, request } from "../api";
-import { formatWhen } from "../data";
+import { formatDay } from "../data";
 import {
   amountText,
   approvedException,
@@ -26,8 +26,7 @@ function Btn({ icon: I, variant = "primary", children, ...props }) {
 }
 
 function day(value) {
-  if (!value) return "";
-  return formatWhen(value, { day: "2-digit", month: "short", year: "numeric" }) || value;
+  return formatDay(value, "");
 }
 
 /**

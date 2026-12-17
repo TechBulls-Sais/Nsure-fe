@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Check, FileUp, HandCoins, Landmark, Pencil, ShieldCheck } from "lucide-react";
 import { request } from "./api";
 import { Badge, Button, DataTable, Drawer, ErrorNote, Field, FormGrid, Panel, can, pula, useAction, useResource, when } from "./ui/workspace";
-import { todayIso } from "./data";
+import { formatDay, todayIso } from "./data";
 
 // Group credit life (GL06): the lender agreement, loan bordereaux with referral decisions, each loan's certificate,
 // cover history and premium schedule, lender remittance statements, interface update files with retained exceptions,
@@ -13,8 +13,7 @@ const label = (value) =>
     .toLowerCase()
     .replace(/_/g, " ")
     .replace(/^\w/, (c) => c.toUpperCase());
-const day = (value) =>
-  value ? new Date(value + "T00:00:00").toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+const day = (value) => formatDay(value);
 const inlineErrors = (notify) => (message, tone) => {
   if (tone !== "error") notify?.(message, tone);
 };

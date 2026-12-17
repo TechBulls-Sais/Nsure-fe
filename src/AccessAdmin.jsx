@@ -2,7 +2,7 @@ import React, { useEffect, useId, useState } from "react";
 import { AWAITING_APPROVAL_MESSAGE, awaitingApproval, fetchFile, request } from "./api";
 import { Dialog, can, pula, useConfirm } from "./ui/workspace";
 import "./access.css";
-import { CURRENCY, formatWhen } from "./data";
+import { CURRENCY, formatDateTime } from "./data";
 import { todayIso } from "./data";
 import {
   SCOPE_KINDS,
@@ -520,8 +520,7 @@ export default function AccessAdmin({ session, notify, profile }) {
   );
 }
 
-const when = (value) =>
-  formatWhen(value, { dateStyle: "medium", timeStyle: "short" }) || "—";
+const when = (value) => formatDateTime(value);
 
 /** A one-line description of a pending command's body: grants and removals, or the fields it changes. */
 /**

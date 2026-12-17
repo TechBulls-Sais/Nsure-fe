@@ -74,13 +74,52 @@ export function formatWhen(value, options) {
 /** Today's date on the insurer's clock, as YYYY-MM-DD (date inputs, "as of" defaults). */
 export const todayIso = () => new Date().toLocaleDateString("en-CA", { timeZone: DISPLAY_ZONE });
 
+// ── NS-33/NS-34 (SCRUM-15): one way to show dates and money on every screen ─────────────────────────────────────
+// Two kinds of time come from the API. A date-only value ("2026-12-16": due, paid-to, effective, event dates) is the
+// insurer's business date and is shown as that date, never shifted by any zone. A recorded-at time is an instant: it
+// is shown on the insurer's clock, so 22:30 UTC on 15 December is 16 December in Gaborone, on every screen.
+
+const DAY = { day: "2-digit", month: "short", year: "numeric" };
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** The business date (YYYY-MM-DD) a value falls on: a date-only value as it is, a time on the insurer's clock. */
+export function businessDate(value) {
+  if (value == null || value === "") return null;
+  if (DATE_ONLY.test(String(value).trim())) return String(value).trim();
+  const date = toInstant(value);
+  return date ? date.toLocaleDateString("en-CA", { timeZone: DISPLAY_ZONE }) : null;
+}
+
+/** A date as "16 Dec 2026". A time shows the business date it falls on. `empty` when there is none. */
+export function formatDay(value, empty = "—") {
+  const iso = businessDate(value);
+  const m = iso && iso.match(DATE_ONLY);
+  if (!m) return value == null || value === "" ? empty : String(value);
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString("en-GB", { ...DAY, timeZone: "UTC" });
+}
+
+/** A recorded-at time as "16 Dec 2026, 00:30" on the insurer's clock; a date-only value as its date. */
+export function formatDateTime(value, empty = "—") {
+  if (value == null || value === "") return empty;
+  if (DATE_ONLY.test(String(value).trim())) return formatDay(value, empty);
+  return formatWhen(value, { ...DAY, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) || String(value);
+}
+
+/**
+ * Money with the installation's currency code, e.g. "BWP 1,250" or "BWP 34.13": never the bare "P" symbol.
+ * cents: "auto" shows thebe only when there are any, "always" shows two places (rates, premiums per life).
+ */
+export function formatMoney(value, { cents = "auto", empty = "—", currency = CURRENCY } = {}) {
+  if (value == null || value === "" || Number.isNaN(Number(value))) return empty;
+  const amount = Number(value);
+  const places = cents === "always" || !Number.isInteger(Math.round(amount * 100) / 100)
+    ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+    : { maximumFractionDigits: 0 };
+  return (currency || CURRENCY) + " " + amount.toLocaleString("en-GB", places);
+}
+
 // Whole amounts print as "BWP 1,250"; a rate-table premium summed from per-life rates keeps its cents ("BWP 34.13").
-export const money = (value) => {
-  const amount = Number(value || 0);
-  return CURRENCY + " " + amount.toLocaleString("en-GB", Number.isInteger(amount)
-    ? {}
-    : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-};
+export const money = (value) => formatMoney(Number(value || 0));
 export const initials = (name) =>
   String(name || "")
     .split(" ")

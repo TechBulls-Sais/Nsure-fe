@@ -168,7 +168,7 @@ test("NS-30: the comparison keeps the underwriting loading and explains a nil co
   assert.ok(loading, "the loading is shown");
   assert.match(loading.after, /50% \(kept\)/);
   const commission = rows.find((r) => r.label.startsWith("Commission"));
-  assert.equal(commission.after, "0.00");
+  assert.equal(commission.after, "BWP 0.00"); // NS-34: with the currency, as on every other screen
   assert.match(commission.note, /no intermediary/);
 });
 
